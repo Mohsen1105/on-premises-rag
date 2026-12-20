@@ -83,6 +83,40 @@ date-scoped citations from the Drilling3 graph. The hosted DDR backend needs a
 private route to this API before it can use the local snapshot.
 
 
+## DDR AI Assistant
+
+RigOxin-Web (DDR) has an **AI Assistant** page that sends each question to
+`POST /query` with `answer_mode: "assistant"`. The mode never calls the LLM:
+
+- A question asking for a summary or a report of the well (for example
+  **«خلاصه عملیات حفاری را بده»** or “Summarize the drilling operations”)
+  gets the fixed-rule report described under Drilling Engineer mode.
+- Any other question ranks the selected well's own daily reports by meaning,
+  with a word match for reports that have no embedding. Ranking only that
+  well's reports avoids the global vector index, whose top matches across all
+  wells often contain none from the selected well.
+- The well is required. The answer follows the question's language.
+
+DDR sends the persisted well code, an optional Gregorian `date_from` and
+`date_to`, and `limit`. On this private graph `/query` needs
+`QUERY_API_TOKEN` as a bearer token when the caller is on another machine.
+Set the same value in DDR's server-only `GraphRag:Token`. With no token set,
+only callers on this machine can ask.
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8002/query -H "Content-Type: application/json" `
+  -H "Authorization: Bearer $env:QUERY_API_TOKEN" `
+  -d '{"question":"Summarize the drilling operations","wellcode":"CK-033","limit":10,"answer_mode":"assistant"}'
+```
+
+`GET /health` shows `query_auth`: `bearer`, `loopback_only`, or
+`open_public_dataset` for a public demo deployment.
+
+Keep the API on a private address that only the DDR server can reach. The
+`/oil-ai/*` read routes, `/wells` and the demo session routes are not covered
+by the query token.
+
+
 ## Drilling Engineer mode
 
 In Streamlit, select a well and choose **مهندس حفاری** under **Advanced

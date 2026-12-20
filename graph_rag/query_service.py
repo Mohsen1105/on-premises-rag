@@ -767,6 +767,11 @@ async def process_query(request: QueryRequest) -> QueryResponse:
                 request.date_to, request.limit,
             )
             return QueryResponse(**report)
+        if request.answer_mode == "assistant":
+            # DDR AI Assistant: fixed-rule report or a search of the well's own reports, never the LLM.
+            from graph_rag.assistant_mode import run_assistant_query
+
+            return QueryResponse(**(await run_assistant_query(request)))
         if request.answer_mode == "llm":
             return await run_llm_cypher_query(request)
         if request.answer_mode == "hybrid":
@@ -782,6 +787,14 @@ async def process_query(request: QueryRequest) -> QueryResponse:
             return QueryResponse(
                 answer=language.text("تهیهٔ گزارش مهندسی حفاری انجام نشد.",
                                      "The drilling engineering report could not be generated."),
+                sources=[], context_count=0, status="error",
+                answer_mode_used=request.answer_mode, language=language.code,
+            )
+        if request.answer_mode == "assistant":
+            language = ReportLanguage(report_language(request.question))
+            return QueryResponse(
+                answer=language.text("پاسخ آماده نشد. کمی بعد دوباره بپرسید.",
+                                     "The answer could not be prepared. Ask again in a moment."),
                 sources=[], context_count=0, status="error",
                 answer_mode_used=request.answer_mode, language=language.code,
             )

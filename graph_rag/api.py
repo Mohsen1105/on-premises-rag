@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from graph_rag.config import get_settings
+from graph_rag.cypher_guard import ensure_read_only_cypher, read_session
 from graph_rag.ingest_models import BatchIngestRequest, IngestResult, IngestSubmission
 from graph_rag.ingest_service import ingest_batch, ingest_submission
 from graph_rag.neo4j_client import close_driver, get_driver
@@ -716,8 +717,8 @@ def create_app() -> FastAPI:
     @app.post("/query-cypher", response_model=QueryResponse)
     async def query_with_cypher(request: QueryRequest, _: None = Depends(_verify_query_token)):
         try:
-            cypher_query = await generate_cypher_query(request.question)
-            with get_driver().session() as session:
+            cypher_query = ensure_read_only_cypher(await generate_cypher_query(request.question))
+            with read_session() as session:
                 records = [dict(record) for record in session.run(cypher_query)]
 
             if not records:

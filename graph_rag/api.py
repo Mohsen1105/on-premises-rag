@@ -78,19 +78,80 @@ _SUBMIT_HTML = _PUBLIC_DIR / "submit.html"
 _DEMO_HTML = _PUBLIC_DIR / "demo-session.html"
 
 
+def _client_is_loopback(request: Request) -> bool:
+    """True for a caller on this machine (TestClient counts as local)."""
+    client_host = request.client.host if request.client else ""
+    try:
+        return ip_address(client_host).is_loopback
+    except ValueError:
+        return client_host in {"localhost", "testclient"}
+
+
+def _serves_private_graph() -> bool:
+    """A deployment without GRAPH_DATASET answers from the whole private graph (for example Drilling3)."""
+    return not get_settings().graph_dataset
+
+
 def _verify_ingest_key(x_ingest_key: str | None = Header(default=None)) -> None:
     settings = get_settings()
     if settings.ingest_api_key and x_ingest_key != settings.ingest_api_key:
         raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Key header")
 
 
-def _verify_admin_key(x_admin_key: str | None = Header(default=None)) -> str:
-    """Guard object CRUD endpoints. Returns the actor label for audit."""
+def _verify_persistent_ingest(
+    request: Request,
+    x_ingest_key: str | None = Header(default=None),
+) -> None:
+    """Persistent ingest writes into the graph. On a private graph an unset INGEST_API_KEY means this machine only."""
+    if get_settings().ingest_api_key:
+        _verify_ingest_key(x_ingest_key)
+        return
+    if _serves_private_graph() and not _client_is_loopback(request):
+        raise HTTPException(status_code=503, detail="INGEST_API_KEY is not configured")
+
+
+def _verify_admin_key(
+    request: Request,
+    x_admin_key: str | None = Header(default=None),
+) -> str:
+    """Guard object CRUD endpoints. Returns the actor label for audit.
+
+    With ADMIN_API_KEY unset, only callers on this machine (the local Streamlit editor) may edit objects.
+    """
     settings = get_settings()
     if settings.admin_api_key:
-        if x_admin_key != settings.admin_api_key:
+        if not secrets.compare_digest(x_admin_key or "", settings.admin_api_key):
             raise HTTPException(status_code=401, detail="Invalid or missing X-Admin-Key header")
+    elif not _client_is_loopback(request):
+        raise HTTPException(status_code=503, detail="ADMIN_API_KEY is not configured")
     return "admin"
+
+
+def _verify_query_token(
+    request: Request,
+    authorization: str | None = Header(default=None),
+) -> None:
+    """Questions over the private graph need QUERY_API_TOKEN as a bearer token.
+
+    Without a configured token only callers on this machine may ask. A public deployment (GRAPH_DATASET set)
+    keeps its open demo queries, which see only that dataset.
+    """
+    if not _serves_private_graph():
+        return
+    expected = os.getenv("QUERY_API_TOKEN", "").strip()
+    if not expected:
+        if _client_is_loopback(request):
+            return
+        raise HTTPException(status_code=503, detail="QUERY_API_TOKEN is not configured")
+    scheme, separator, supplied = (authorization or "").partition(" ")
+    if not separator or scheme.lower() != "bearer" or not secrets.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing bearer token")
+
+
+def _query_auth_mode() -> str:
+    if not _serves_private_graph():
+        return "open_public_dataset"
+    return "bearer" if os.getenv("QUERY_API_TOKEN", "").strip() else "loopback_only"
 
 
 def _verify_drilling3_sync_access(
@@ -235,6 +296,7 @@ def create_app() -> FastAPI:
             "status": "healthy",
             "oilai_evidence_contract": OILAI_EVIDENCE_CONTRACT,
             "oilai_evidence_auth": "bearer" if os.getenv("OILAI_READ_TOKEN", "").strip() else "loopback_only",
+            "query_auth": _query_auth_mode(),
             "embedding_model": settings.embedding_model,
             "embedding_dimensions": settings.embedding_dimensions,
             "embedding_status": "lazy",
@@ -381,7 +443,7 @@ def create_app() -> FastAPI:
     @app.post("/ingest/report", response_model=IngestResult)
     async def ingest_report(
         submission: IngestSubmission,
-        _: None = Depends(_verify_ingest_key),
+        _: None = Depends(_verify_persistent_ingest),
     ):
         try:
             return ingest_submission(submission)
@@ -394,7 +456,7 @@ def create_app() -> FastAPI:
     @app.post("/ingest/batch", response_model=IngestResult)
     async def ingest_batch_endpoint(
         request: BatchIngestRequest,
-        _: None = Depends(_verify_ingest_key),
+        _: None = Depends(_verify_persistent_ingest),
     ):
         try:
             return ingest_batch(request)
@@ -648,11 +710,11 @@ def create_app() -> FastAPI:
         )
 
     @app.post("/query", response_model=QueryResponse)
-    async def query_rag(request: QueryRequest):
+    async def query_rag(request: QueryRequest, _: None = Depends(_verify_query_token)):
         return await process_query(request)
 
     @app.post("/query-cypher", response_model=QueryResponse)
-    async def query_with_cypher(request: QueryRequest):
+    async def query_with_cypher(request: QueryRequest, _: None = Depends(_verify_query_token)):
         try:
             cypher_query = await generate_cypher_query(request.question)
             with get_driver().session() as session:

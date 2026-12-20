@@ -1,0 +1,24 @@
+{
+  "well": {
+    "wellcode": "DEMO-001",
+    "rig": "RIG-Alpha",
+    "contractor": "Demo Drilling Co",
+    "area": "North Field",
+    "location": "Block A",
+    "xutm": 420000.0,
+    "yutm": 3360000.0
+  },
+  "report": {
+    "wellcode": "DEMO-001",
+    "date": "2025-06-01",
+    "summary": "Drilled 12 1/4 inch hole from 1200m to 1255m. Mud weight 10.5 ppg. No incidents. Bit type PDC performed well.",
+    "fromPoint": 1200,
+    "toPoint": 1255,
+    "morningDepth": 1255,
+    "mudTypeName": "Water based mud",
+    "mudMinWeight": 10.5,
+    "mudMaxWeight": 10.8,
+    "bitType": "PDC"
+  },
+  "generate_embedding": true
+}

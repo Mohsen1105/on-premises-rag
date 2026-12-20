@@ -1,119 +1,45 @@
-# version: '3.8'
-
 services:
-  # Reverse Proxy
-  nginx:
-    image: docker.arvancloud.ir/nginx:alpine
-    container_name: ai-nginx
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx/conf.d:/etc/nginx/conf.d
-      - ./nginx/ssl:/etc/nginx/ssl
-    depends_on:
-      - open-webui
-      - api
+  neo4j:
+    image: docker.arvancloud.ir/neo4j:5.15-community
+    container_name: ai-neo4j
     restart: unless-stopped
-    networks:
-      - ai-network
+    
+    stop_grace_period: 120s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
 
 
-  # Open WebUI
-  open-webui:
-    image: ghcr.io/open-webui/open-webui:main
-    container_name: ai-webui
     ports:
-      - "8080:8080"
-    volumes:
-      - open-webui-data:/app/backend/data
+      - "7474:7474"
+      - "7687:7687"
     environment:
-      - OLLAMA_BASE_URL=http://ollama:11434
-      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
-      - SCRF_TRUSTED_ORIGINS=http://localhost,http://ai-assistant.company.local
-      - ENABLE_SIGNUP=true
-      - DEFAULT_USER_ROLE=user
-      - ENABLE_ADMIN_EXPORT=true
-      - PDF_EXTRACT_IMAGES=true
-    depends_on:
-      - ollama
-    restart: unless-stopped
-    networks:
-      - ai-network
-
-  # FastAPI Backend
-  api:
-    build: ./api
-    container_name: ai-api
-    ports:
-      - "8000:8000"
+      - "NEO4J_AUTH=${NEO4J_USER:?Required}/${NEO4J_PASSWORD:?Required}"
+      - NEO4J_apoc_export_file_enabled=true
+      - NEO4J_apoc_import_file_enabled=true
+      - NEO4J_apoc_import_file_use__neo4j__config=true
+      - NEO4J_PLUGINS=["apoc"]
+      - NEO4J_dbms_memory_transaction_total_max=8G
+      - NEO4J_dbms_memory_heap_initial__size=4G
+      - NEO4J_dbms_memory_heap_max__size=8G
+      - NEO4J_dbms_memory_pagecache_size=4G
     volumes:
-      - ./api:/app
-      - shared-data:/app/data
-    environment:
-      - OLLAMA_HOST=http://localhost:11434
-      - CHROMA_HOST=chromadb
-      - REDIS_HOST=redis
-      - DATABASE_URL=${DATABASE_URL}
-      - ORACLE_DSN=${ORACLE_DSN}
-    depends_on:
-      - chromadb
-      - redis
-      - ollama
-    restart: unless-stopped
-    networks:
-      - ai-network
-
-  # ChromaDB Vector Database
-  chromadb:
-    image: docker.arvancloud.ir/chromadb/chroma:latest
-    container_name: ai-chromadb
-    ports:
-      - "8001:8000"
-    volumes:
-      - chroma-data:/chroma/chroma
-    environment:
-      - IS_PERSISTENT=TRUE
-      - PERSIST_DIRECTORY=/chroma/chroma
-      - ANONYMIZED_TELEMETRY=FALSE
-    restart: unless-stopped
-    networks:
-      - ai-network
-
-  # Redis Cache
-  redis:
-    image: docker.arvancloud.ir/redis:7-alpine
-    container_name: ai-redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis-data:/data
-    command: redis-server --appendonly yes
-    restart: unless-stopped
-    networks:
-      - ai-network
-
-  # postgres Database 
-  postgres:
-    image: postgres:16-alpine
-    networks: 
-      - ai-network
-    restart: unless-stopped
-    ports:
-      - 5432:5432
-    environment:
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-      - POSTGRES_DB=${POSTGRES_DB}
-    volumes:
-      - postgres_storage:/var/lib/postgresql/data
+      - neo4j-data:/var/lib/neo4j/data
+      - neo4j-logs:/var/lib/neo4j/logs
+      - ${PWD}/graph-db/import:/var/lib/neo4j/import
+      - ${PWD}/graph-db/plugins:/plugins
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -h localhost -U ${POSTGRES_USER} -d ${POSTGRES_DB}']
-      interval: 5s
+      test: ["CMD", "cypher-shell", "-u", "${NEO4J_USER:-neo4j}", "-p", "${NEO4J_PASSWORD}", "RETURN 1"]
+      interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 5
+      start_period: 30s
+    networks:
+      - graph-rag-network
 
-  # Ollama LLM Server
   ollama:
     image: docker.arvancloud.ir/ollama/ollama:latest
     container_name: ai-ollama
@@ -125,23 +51,15 @@ services:
     environment:
       - OLLAMA_HOST=0.0.0.0
       - OLLAMA_ORIGINS=*
+      - OLLAMA_MODELS=/root/.ollama/models
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=compute,utility
-      - OLLAMA_NUM_PARALLEL=4           # Allow multiple parallel requests
-      - OLLAMA_MAX_LOADED_MODELS=2      # Keep multiple models in memory
-      - OLLAMA_FLASH_ATTENTION=true     # Enable flash attention for better performance
-      - OLLAMA_NUM_GPU=1                # Explicitly set GPU count
-      - OLLAMA_GPU_OVERHEAD=0           # Minimize GPU overhead
-    # deploy: {}
-    # device_requests:
-    #   - driver: nvidia
-    #     count: -1         # -1 or "all" means all GPUs; set a number to limit
-    #     capabilities: ["gpu"]
-    networks:
-      - ai-network
-    
-    runtime: nvidia 
-    # # GPU configuration - comment out if no NVIDIA GPU available
+      - OLLAMA_NUM_PARALLEL=4
+      - OLLAMA_MAX_LOADED_MODELS=2
+      - OLLAMA_FLASH_ATTENTION=true
+      - OLLAMA_NUM_GPU=1
+      - OLLAMA_GPU_OVERHEAD=0
+    runtime: nvidia
     deploy:
       resources:
         reservations:
@@ -151,89 +69,116 @@ services:
               capabilities: [gpu, compute, utility]
         limits:
           memory: 16G
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           device_ids: ['1'] 
-    #           capabilities: [gpu, compute, utility]
     healthcheck:
       test: ["CMD", "ollama", "list"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 60s
-
-  # Neo4j Graph Database
-  neo4j:
-    image: docker.arvancloud.ir/neo4j:5.15-community
-    container_name: ai-neo4j
-    restart: unless-stopped
-    ports:
-      - "7474:7474"  # Web UI
-      - "7687:7687"  # Bolt protocol
-    environment:
-      - NEO4J_AUTH=neo4j/Mohsen1105$
-      - NEO4J_PLUGINS=["apoc"]
-    volumes:
-      - neo4j-data:/var/lib/neo4j/data
-      - neo4j-logs:/var/lib/neo4j/logs
-    healthcheck:
-      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "Mohsen1105$", "RETURN 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
     networks:
-      - ai-network
+      - graph-rag-network
 
-  # n8n Workflow Automation
-  n8n:
-    image: docker.arvancloud.ir/n8nio/n8n
-    container_name: ai-n8n
-    restart: unless-stopped
-    ports:
-      - "5678:5678"
-    environment:
-      - DB_TYPE=postgresdb
-      - DB_POSTGRESDB_HOST=postgres
-      - DB_POSTGRESDB_USER=${POSTGRES_USER}
-      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD}
-      - DB_POSTGRESDB_DATABASE=${POSTGRES_DB}
+  # ===========================================================================
+  # LEGACY / UNUSED SERVICES (disabled)
+  # ---------------------------------------------------------------------------
+  # These belonged to the previous stack (ChromaDB vector store, Open WebUI,
+  # n8n, nginx reverse proxy, Postgres, Redis, and the old FastAPI container).
+  # The project now uses only the Neo4j graph + Ollama services above, so these
+  # are commented out. They are kept here for reference / possible restoration.
+  # If any of these still run on your machine, they are orphan containers from
+  # an earlier deployment and can be stopped/removed independently.
+  # To re-enable one, uncomment its block (and any volumes it needs below).
+  # ===========================================================================
 
-      - N8N_HOST=localhost
-      - N8N_PORT=5678
-      - N8N_PROTOCOL=http
-      - WEBHOOK_URL=http://localhost:5678/
+  # api:
+  #   # Old monolithic FastAPI app (replaced by `graph_rag.api` run via start.bat)
+  #   build: ./api
+  #   container_name: ai-api
+  #   restart: unless-stopped
+  #   ports:
+  #     - "8000:8000"
+  #   networks:
+  #     - graph-rag-network
 
-      # Neo4j connection variables (optional, for convenience)
-      - NEO4J_HOST=neo4j
-      - NEO4J_PORT=7687
-      - NEO4J_USER=neo4j
-      - NEO4J_PASSWORD=your-password-here
-    depends_on:
-      postgres:
-        condition: service_healthy
-      neo4j:
-        condition: service_healthy
-    volumes:
-      - n8n-data:/home/node/.n8n
-    networks:
-      - ai-network
+  # openwebui:
+  #   image: ghcr.io/open-webui/open-webui:main
+  #   container_name: ai-webui
+  #   restart: unless-stopped
+  #   ports:
+  #     - "8080:8080"
+  #   volumes:
+  #     - openwebui-data:/app/backend/data
+  #   networks:
+  #     - graph-rag-network
+
+  # chromadb:
+  #   # Former vector store, replaced by the Neo4j native vector index
+  #   image: chromadb/chroma:latest
+  #   container_name: ai-chromadb
+  #   restart: unless-stopped
+  #   ports:
+  #     - "8001:8000"
+  #   volumes:
+  #     - chromadb-data:/chroma/chroma
+  #   networks:
+  #     - graph-rag-network
+
+  # postgres:
+  #   image: postgres:16
+  #   container_name: on-premises-rag-postgres-1
+  #   restart: unless-stopped
+  #   ports:
+  #     - "5432:5432"
+  #   environment:
+  #     - POSTGRES_USER=${POSTGRES_USER:-postgres}
+  #     - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+  #   volumes:
+  #     - postgres-data:/var/lib/postgresql/data
+  #   networks:
+  #     - graph-rag-network
+
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: ai-redis
+  #   restart: unless-stopped
+  #   ports:
+  #     - "6379:6379"
+  #   networks:
+  #     - graph-rag-network
+
+  # n8n:
+  #   image: n8nio/n8n:latest
+  #   container_name: ai-n8n
+  #   restart: unless-stopped
+  #   ports:
+  #     - "5678:5678"
+  #   volumes:
+  #     - n8n-data:/home/node/.n8n
+  #   networks:
+  #     - graph-rag-network
+
+  # nginx:
+  #   image: nginx:alpine
+  #   container_name: ai-nginx
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./nginx/conf.d:/etc/nginx/conf.d:ro
+  #   networks:
+  #     - graph-rag-network
 
 volumes:
-  open-webui-data:
-  chroma-data:
-  redis-data:
-  shared-data:
-  ollama_models:
-  n8n-data:
-  postgres_storage:
   neo4j-data:
   neo4j-logs:
+  ollama_models:
+  # --- Volumes for the disabled legacy services above (uncomment as needed) ---
+  # openwebui-data:
+  # chromadb-data:
+  # postgres-data:
+  # n8n-data:
 
 networks:
-  ai-network:
+  graph-rag-network:
     driver: bridge
-

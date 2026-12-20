@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Submit drilling report</title>
+  <style>
+    :root { --primary: #0d3b66; --accent: #2563eb; --border: #cbd5e1; }
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #1e293b; }
+    h1 { color: var(--primary); font-size: 1.5rem; }
+    fieldset { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 1.25rem; padding: 1rem; }
+    legend { font-weight: 600; padding: 0 0.5rem; }
+    label { display: block; margin: 0.75rem 0 0.25rem; font-size: 0.9rem; }
+    input, textarea, select { width: 100%; padding: 0.5rem; border: 1px solid var(--border); border-radius: 6px; box-sizing: border-box; }
+    textarea { min-height: 120px; resize: vertical; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    button { background: var(--accent); color: white; border: none; padding: 0.75rem 1.5rem; border-radius: 6px; font-size: 1rem; cursor: pointer; width: 100%; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    #status { margin-top: 1rem; padding: 0.75rem; border-radius: 6px; display: none; }
+    #status.ok { display: block; background: #ecfdf5; color: #065f46; }
+    #status.err { display: block; background: #fef2f2; color: #991b1b; }
+    .hint { font-size: 0.85rem; color: #64748b; }
+  </style>
+</head>
+<body>
+  <h1>Submit drilling report</h1>
+  <p class="hint">Data is stored in your private graph database and becomes searchable in the assistant after embedding.</p>
+
+  <form id="ingestForm">
+    <fieldset>
+      <legend>Well</legend>
+      <label for="wellcode">Well code *</label>
+      <input id="wellcode" name="wellcode" required placeholder="DEMO-001" />
+
+      <div class="row">
+        <div>
+          <label for="rig">Rig</label>
+          <input id="rig" name="rig" />
+        </div>
+        <div>
+          <label for="contractor">Contractor</label>
+          <input id="contractor" name="contractor" />
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label for="area">Area</label>
+          <input id="area" name="area" />
+        </div>
+        <div>
+          <label for="location">Location</label>
+          <input id="location" name="location" />
+        </div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Daily report</legend>
+      <label for="date">Date *</label>
+      <input id="date" name="date" type="date" required />
+
+      <label for="summary">Report summary * <span class="hint">(used for AI search — min 10 characters)</span></label>
+      <textarea id="summary" name="summary" required placeholder="Drilling operations, mud weight, problems, bit change…"></textarea>
+
+      <div class="row">
+        <div>
+          <label for="fromPoint">From depth (m)</label>
+          <input id="fromPoint" name="fromPoint" type="number" step="any" />
+        </div>
+        <div>
+          <label for="toPoint">To depth (m)</label>
+          <input id="toPoint" name="toPoint" type="number" step="any" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="mudTypeName">Mud type</label>
+          <input id="mudTypeName" name="mudTypeName" />
+        </div>
+        <div>
+          <label for="bitType">Bit type</label>
+          <input id="bitType" name="bitType" placeholder="PDC, Roller cone…" />
+        </div>
+      </div>
+    </fieldset>
+
+    <button type="submit" id="submitBtn">Submit report</button>
+  </form>
+  <div id="status"></div>
+
+  <script>
+    const API_BASE = window.INGEST_API_BASE || "";
+    const API_KEY = window.INGEST_API_KEY || "";
+
+    function num(id) {
+      const v = document.getElementById(id).value;
+      return v === "" ? null : Number(v);
+    }
+
+    document.getElementById("ingestForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("submitBtn");
+      const status = document.getElementById("status");
+      btn.disabled = true;
+      status.className = "";
+      status.textContent = "Submitting…";
+      status.style.display = "block";
+
+      const wellcode = document.getElementById("wellcode").value.trim().toUpperCase();
+      const payload = {
+        well: {
+          wellcode,
+          rig: document.getElementById("rig").value || null,
+          contractor: document.getElementById("contractor").value || null,
+          area: document.getElementById("area").value || null,
+          location: document.getElementById("location").value || null,
+        },
+        report: {
+          wellcode,
+          date: document.getElementById("date").value,
+          summary: document.getElementById("summary").value.trim(),
+          fromPoint: num("fromPoint"),
+          toPoint: num("toPoint"),
+          mudTypeName: document.getElementById("mudTypeName").value || null,
+          bitType: document.getElementById("bitType").value || null,
+        },
+        generate_embedding: true,
+      };
+
+      try {
+        const headers = { "Content-Type": "application/json" };
+        if (API_KEY) headers["X-Ingest-Key"] = API_KEY;
+        const res = await fetch(`${API_BASE}/ingest/report`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        status.className = "ok";
+        status.textContent = data.message || `Saved ${data.wellcode} — searchable now.`;
+        e.target.reset();
+      } catch (err) {
+        status.className = "err";
+        status.textContent = err.message || "Submission failed";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

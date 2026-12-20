@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Build your drilling knowledge graph — demo</title>
+  <style>
+    :root {
+      --primary: #0d3b66; --accent: #2563eb; --ok: #059669; --border: #cbd5e1;
+      --muted: #64748b; --bg: #f8fafc;
+    }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; max-width: 1080px; margin: 1.5rem auto; padding: 0 1rem; color: #1e293b; line-height: 1.5; }
+    h1 { color: var(--primary); font-size: 1.6rem; margin-bottom: 0.25rem; }
+    .sub { color: var(--muted); margin-bottom: 1.5rem; }
+    .panel { border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 1.25rem; background: var(--bg); }
+    .panel h2 { margin: 0 0 0.75rem; font-size: 1.1rem; color: var(--primary); }
+    .step-num { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; background: var(--accent); color: white; border-radius: 50%; font-size: 0.85rem; margin-right: 0.5rem; }
+    label { display: block; margin: 0.5rem 0 0.2rem; font-size: 0.9rem; }
+    input, textarea, select { width: 100%; padding: 0.45rem; border: 1px solid var(--border); border-radius: 6px; }
+    button { background: var(--accent); color: white; border: none; padding: 0.6rem 1.1rem; border-radius: 6px; cursor: pointer; font-size: 0.92rem; }
+    button.secondary { background: #475569; }
+    button.danger { background: #b91c1c; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    a { color: var(--accent); }
+    .actions { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 0.75rem; align-items: center; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; }
+    .upload-card { background: white; border: 1px dashed var(--border); border-radius: 8px; padding: 1rem; }
+    .upload-card h3 { margin: 0 0 0.35rem; font-size: 1rem; color: var(--primary); }
+    .upload-card .cols { font-size: 0.8rem; color: var(--muted); margin: 0.35rem 0 0.6rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; background: white; }
+    th, td { border: 1px solid var(--border); padding: 0.4rem 0.5rem; text-align: left; }
+    th { background: #e2e8f0; position: sticky; top: 0; }
+    .table-wrap { max-height: 320px; overflow: auto; border-radius: 6px; }
+    #sessionBadge { display: inline-block; background: #ecfdf5; color: #065f46; padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.8rem; }
+    #cy { width: 100%; height: 460px; background: white; border: 1px solid var(--border); border-radius: 8px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.6rem; font-size: 0.82rem; }
+    .legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+    .dot { width: 0.8rem; height: 0.8rem; border-radius: 50%; display: inline-block; }
+    #notify { display: none; margin-top: 1rem; padding: 0.9rem 1rem; border-radius: 8px; }
+    #notify.ok { display: block; background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; }
+    #notify.warn { display: block; background: #fffbeb; color: #92400e; border: 1px solid #fcd34d; }
+    #notify.err { display: block; background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; }
+    .hidden { display: none; }
+    .chat-log { background: white; border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; max-height: 320px; overflow-y: auto; margin-bottom: 0.6rem; }
+    .msg { margin-bottom: 0.75rem; }
+    .msg .who { font-weight: 600; font-size: 0.8rem; color: var(--muted); }
+    .msg.user .who { color: var(--accent); }
+    .msg .text { white-space: pre-wrap; }
+    .pill { background: #e2e8f0; border-radius: 999px; padding: 0.1rem 0.5rem; font-size: 0.75rem; color: #334155; }
+  </style>
+</head>
+<body>
+  <h1>Build your drilling knowledge graph</h1>
+  <p class="sub">
+    Upload your own data (CSV or Excel), watch it become a graph automatically, explore it visually,
+    then chat with it. Everything runs in a <strong>temporary workspace</strong> and is
+    <strong>deleted</strong> when you finish — your data stays private.
+  </p>
+
+  <div class="panel" id="startPanel">
+    <h2><span class="step-num">1</span>Start temporary workspace</h2>
+    <p style="margin:0 0 0.5rem;color:var(--muted);font-size:0.9rem;">An isolated, auto-expiring graph slice just for you.</p>
+    <div class="actions">
+      <button type="button" id="startBtn">Start my workspace</button>
+      <span id="sessionBadge" class="hidden"></span>
+    </div>
+  </div>
+
+  <div class="panel hidden" id="uploadPanel">
+    <h2><span class="step-num">2</span>Upload data files (any object type)</h2>
+
+    <div id="sampleBox" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:0.85rem 1rem;margin-bottom:1rem;">
+      <strong style="color:var(--primary);">No data of your own? Try a public sample.</strong>
+      <p style="margin:0.3rem 0 0.6rem;font-size:0.88rem;color:var(--muted);">
+        Load a ready-made dataset of illustrative USA shale wells (Permian, Bakken, Eagle Ford)
+        to see the full graph and chat instantly. It loads into your temporary workspace like any upload.
+      </p>
+      <div class="actions" id="sampleButtons"></div>
+    </div>
+
+    <p style="margin:0 0 0.75rem;color:var(--muted);font-size:0.9rem;">
+      Or upload a CSV/Excel file for each object type. Nodes and their relationships are created
+      automatically. Recommended order: <strong>Wells → Daily Reports → Mud / Bits → Formations</strong>
+      (dimension types like Rigs, Contractors, Areas can be uploaded anytime).
+    </p>
+    <div class="grid3" id="uploadCards"></div>
+
+    <details style="margin-top:1rem;">
+      <summary style="cursor:pointer;font-weight:600;color:var(--primary);">Quick add a single Well + Daily Report (no file)</summary>
+      <div class="upload-card" style="margin-top:0.75rem;border-style:solid;">
+        <div class="row">
+          <div><label>Well code *</label><input id="qaWellcode" placeholder="DEMO-001" /></div>
+          <div><label>Date *</label><input id="qaDate" type="date" /></div>
+        </div>
+        <label>Summary *</label>
+        <textarea id="qaSummary" placeholder="Daily operations, mud, bit change…"></textarea>
+        <div class="row">
+          <div><label>Rig</label><input id="qaRig" /></div>
+          <div><label>Area</label><input id="qaArea" /></div>
+        </div>
+        <div class="row">
+          <div><label>Mud type</label><input id="qaMud" /></div>
+          <div><label>Bit type</label><input id="qaBit" /></div>
+        </div>
+        <div class="actions"><button type="button" id="quickAddBtn">Add record</button></div>
+      </div>
+    </details>
+  </div>
+
+  <div class="panel hidden" id="graphPanel">
+    <h2><span class="step-num">3</span>Your knowledge graph</h2>
+    <div id="cy"></div>
+    <div class="legend" id="legend"></div>
+    <p id="graphStatus" style="font-size:0.85rem;color:var(--muted);margin:0.5rem 0 0;"></p>
+  </div>
+
+  <div class="panel hidden" id="gridPanel">
+    <h2><span class="step-num">4</span>Imported daily reports</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>#</th><th>Well</th><th>Date</th><th>Summary</th><th>From</th><th>To</th><th>Mud</th><th>Bit</th><th>Status</th></tr>
+        </thead>
+        <tbody id="gridBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel hidden" id="chatPanel">
+    <h2><span class="step-num">5</span>Chat with your data</h2>
+    <div class="chat-log" id="chatLog">
+      <div class="msg"><div class="who">Assistant</div><div class="text">Upload some data, then ask me about it — e.g. “What mud was used on DEMO-001?”</div></div>
+    </div>
+    <form id="chatForm" class="actions" style="margin-top:0;">
+      <input id="chatInput" placeholder="Ask a question about your uploaded data…" style="flex:1;" />
+      <button type="submit" id="chatBtn">Ask</button>
+    </form>
+  </div>
+
+  <div class="panel hidden" id="endPanel">
+    <h2><span class="step-num">6</span>Finish</h2>
+    <p style="margin:0 0 0.5rem;color:var(--muted);font-size:0.9rem;">Deletes every node you created and removes the temporary files.</p>
+    <button type="button" class="danger" id="endBtn">End session &amp; delete my data</button>
+  </div>
+
+  <div id="notify"></div>
+
+  <script>
+    const API_BASE = window.INGEST_API_BASE || "";
+    const API_KEY = window.INGEST_API_KEY || "";
+    let sessionId = null;
+    let cy = null;
+    let cytoscapeReady = false;
+    let expiryTimer = null;
+
+    const NODE_COLORS = {
+      Well: "#2563eb", DailyReport: "#0ea5e9", MudProperties: "#16a34a",
+      BitRecord: "#f59e0b", Area: "#8b5cf6", Rig: "#ef4444",
+      Contractor: "#ec4899", BitType: "#14b8a6", Formation: "#a16207"
+    };
+    const colorFor = (t) => NODE_COLORS[t] || "#64748b";
+
+    // Every graph object type the editor can build from a file.
+    const ENTITY_TYPES = [
+      { kind: "wells", title: "Wells", template: "wells.csv",
+        cols: "wellcode*, rig, contractor, area, location, wellType, xutm, yutm" },
+      { kind: "reports", title: "Daily Reports", template: "reports.csv",
+        cols: "wellcode*, date*, summary*, fromPoint, toPoint, mudTypeName, bitType" },
+      { kind: "mud", title: "Mud Properties", template: "mud.csv",
+        cols: "wellcode*, date*, mudTypeName, minWeight, maxWeight, viscosity" },
+      { kind: "bits", title: "Bit Records", template: "bits.csv",
+        cols: "wellcode*, date*, BitTypeCode, bitName, bitType, BitSizeCode, fromPoint, toPoint" },
+      { kind: "bittypes", title: "Bit Types", template: "bittypes.csv",
+        cols: "code*, bitName, description, bitType" },
+      { kind: "rigs", title: "Rigs", template: "rigs.csv", cols: "rigId*" },
+      { kind: "contractors", title: "Contractors", template: "contractors.csv",
+        cols: "name*, companyName" },
+      { kind: "areas", title: "Areas", template: "areas.csv", cols: "name*" },
+      { kind: "formations", title: "Formations", template: "formations.csv",
+        cols: "recordId*, formationName, lithology, depthPoint, wellcode, date" },
+    ];
+
+    async function buildSampleButtons() {
+      const wrap = document.getElementById("sampleButtons");
+      wrap.innerHTML = "";
+      try {
+        const res = await fetch(`${API_BASE}/samples`);
+        const data = await res.json();
+        (data.samples || []).forEach((s) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sampleBtn";
+          btn.dataset.sample = s.id;
+          btn.title = s.description || "";
+          btn.textContent = `Load ${s.title}`;
+          wrap.appendChild(btn);
+        });
+        if (!wrap.children.length) document.getElementById("sampleBox").classList.add("hidden");
+      } catch {
+        document.getElementById("sampleBox").classList.add("hidden");
+      }
+    }
+
+    function buildUploadCards() {
+      const wrap = document.getElementById("uploadCards");
+      wrap.innerHTML = "";
+      ENTITY_TYPES.forEach((e) => {
+        const card = document.createElement("div");
+        card.className = "upload-card";
+        card.innerHTML = `
+          <h3>${e.title}</h3>
+          <div class="cols">Columns: ${e.cols.replace(/\*/g, "<b>*</b>")}</div>
+          <input type="file" accept=".csv,.xlsx,.xls" data-file="${e.kind}" />
+          <div class="actions">
+            <button type="button" class="uploadBtn" data-kind="${e.kind}">Upload</button>
+            <a href="${API_BASE}/templates/${e.template}" download>Template</a>
+          </div>`;
+        wrap.appendChild(card);
+      });
+    }
+
+    // Load vendored cytoscape from the API's static mount (works offline / on-prem).
+    (function loadCytoscape() {
+      const s = document.createElement("script");
+      s.src = `${API_BASE}/static/vendor/cytoscape.min.js`;
+      s.onload = () => { cytoscapeReady = true; };
+      s.onerror = () => { document.getElementById("graphStatus").textContent =
+        "Graph library failed to load. Check that the API serves /static/vendor/cytoscape.min.js"; };
+      document.head.appendChild(s);
+    })();
+
+    function headers(json = true) {
+      const h = {};
+      if (json) h["Content-Type"] = "application/json";
+      if (API_KEY) h["X-Ingest-Key"] = API_KEY;
+      if (sessionId) h["X-Session-Id"] = sessionId;
+      return h;
+    }
+    function notify(text, kind = "ok") {
+      const el = document.getElementById("notify");
+      el.className = kind; el.textContent = text;
+    }
+    function show(id) { document.getElementById(id).classList.remove("hidden"); }
+    function hide(id) { document.getElementById(id).classList.add("hidden"); }
+
+    function resetToStart(message, kind = "warn") {
+      if (message) notify(message, kind);
+      sessionId = null;
+      if (cy) { cy.destroy(); cy = null; }
+      document.getElementById("gridBody").innerHTML = "";
+      document.getElementById("legend").innerHTML = "";
+      document.getElementById("graphStatus").textContent = "";
+      ["uploadPanel", "graphPanel", "gridPanel", "chatPanel", "endPanel"].forEach(hide);
+      document.getElementById("sessionBadge").classList.add("hidden");
+      document.getElementById("startBtn").disabled = false;
+    }
+
+    // Returns true if the response was an expired/missing session (410) and resets UI.
+    function handledExpiry(res, data) {
+      if (res.status === 410) {
+        resetToStart((data && data.detail) || "Your session expired. Start a new workspace.");
+        return true;
+      }
+      return false;
+    }
+
+    function renderGrid(items) {
+      const body = document.getElementById("gridBody");
+      body.innerHTML = "";
+      (items || []).forEach((r) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${r.index}</td><td>${r.wellcode}</td><td>${r.date}</td>
+          <td>${r.summaryPreview || ""}</td><td>${r.fromPoint ?? ""}</td><td>${r.toPoint ?? ""}</td>
+          <td>${r.mudType ?? ""}</td><td>${r.bitType ?? ""}</td><td>${r.status}</td>`;
+        body.appendChild(tr);
+      });
+    }
+
+    function renderLegend(labelCounts) {
+      const el = document.getElementById("legend");
+      el.innerHTML = "";
+      Object.entries(labelCounts || {}).forEach(([label, count]) => {
+        const span = document.createElement("span");
+        span.innerHTML = `<span class="dot" style="background:${colorFor(label)}"></span>${label} (${count})`;
+        el.appendChild(span);
+      });
+    }
+
+    function renderGraph(graph) {
+      if (!cytoscapeReady || typeof cytoscape === "undefined") {
+        document.getElementById("graphStatus").textContent = "Graph library still loading… try uploading again in a moment.";
+        return;
+      }
+      const elements = [];
+      graph.nodes.forEach((n) => elements.push({ data: { id: n.id, caption: n.caption, type: n.label } }));
+      graph.edges.forEach((e, i) =>
+        elements.push({ data: { id: "e" + i, source: e.source, target: e.target, label: e.type } }));
+
+      if (cy) cy.destroy();
+      cy = cytoscape({
+        container: document.getElementById("cy"),
+        elements,
+        style: [
+          { selector: "node", style: {
+              "background-color": (ele) => colorFor(ele.data("type")),
+              "label": "data(caption)", "color": "#0f172a", "font-size": "10px",
+              "text-valign": "center", "text-halign": "center",
+              "text-outline-color": "#ffffff", "text-outline-width": 2,
+              "width": 26, "height": 26 } },
+          { selector: "edge", style: {
+              "width": 1.5, "line-color": "#cbd5e1", "target-arrow-color": "#cbd5e1",
+              "target-arrow-shape": "triangle", "curve-style": "bezier",
+              "label": "data(label)", "font-size": "8px", "color": "#94a3b8" } },
+        ],
+        layout: { name: "cose", animate: false, padding: 20, nodeRepulsion: 6000 },
+      });
+      renderLegend(graph.labelCounts);
+      const note = graph.truncated ? " (showing first 150 nodes)" : "";
+      document.getElementById("graphStatus").textContent =
+        `${graph.nodes.length} nodes, ${graph.edges.length} relationships${note}.`;
+    }
+
+    async function refreshGraph() {
+      if (!sessionId) return;
+      const res = await fetch(`${API_BASE}/session/${sessionId}/graph`, { headers: headers(false) });
+      if (res.ok) renderGraph(await res.json());
+    }
+
+    document.getElementById("startBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("startBtn");
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${API_BASE}/session/start`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        sessionId = data.sessionId;
+        const badge = document.getElementById("sessionBadge");
+        const expiresAt = new Date(data.expiresAt).getTime();
+        badge.textContent = `Workspace ${sessionId} · expires ${new Date(data.expiresAt).toLocaleTimeString()}`;
+        badge.classList.remove("hidden");
+        if (expiryTimer) clearTimeout(expiryTimer);
+        const msLeft = Math.max(0, expiresAt - Date.now());
+        expiryTimer = setTimeout(
+          () => resetToStart("Your workspace has expired and its data was deleted. Start a new one to continue."),
+          msLeft + 1000
+        );
+        buildUploadCards();
+        buildSampleButtons();
+        ["uploadPanel", "graphPanel", "gridPanel", "chatPanel", "endPanel"].forEach(show);
+        notify(`Workspace ready. Expires in ~${data.ttlMinutes} minutes.`, "ok");
+      } catch (err) {
+        notify(err.message || "Could not start workspace", "err");
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("sampleButtons").addEventListener("click", async (ev) => {
+      const btn = ev.target.closest(".sampleBtn");
+      if (!btn || !sessionId) return;
+      const name = btn.dataset.sample;
+      document.querySelectorAll(".sampleBtn").forEach((b) => (b.disabled = true));
+      notify("Loading sample dataset… this builds wells, reports, mud, bits and formations.", "ok");
+      try {
+        const res = await fetch(`${API_BASE}/session/${sessionId}/load-sample?name=${name}`, {
+          method: "POST", headers: headers(false),
+        });
+        const data = await res.json();
+        if (handledExpiry(res, data)) return;
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        renderGrid(data.preview);
+        renderGraph(data.graph);
+        notify(data.message, "ok");
+      } catch (err) {
+        notify(err.message || "Could not load sample", "err");
+      } finally {
+        document.querySelectorAll(".sampleBtn").forEach((b) => (b.disabled = false));
+      }
+    });
+
+    // Delegated handler — cards are built dynamically after the session starts.
+    document.getElementById("uploadCards").addEventListener("click", async (ev) => {
+      const btn = ev.target.closest(".uploadBtn");
+      if (!btn || !sessionId) return;
+      const kind = btn.dataset.kind;
+      const input = document.querySelector(`input[data-file="${kind}"]`);
+      if (!input || !input.files.length) { notify(`Choose a ${kind} file first.`, "warn"); return; }
+      btn.disabled = true;
+      notify(`Uploading ${kind}…`, "ok");
+      try {
+        const fd = new FormData();
+        fd.append("file", input.files[0]);
+        const res = await fetch(`${API_BASE}/session/${sessionId}/upload?kind=${kind}`, {
+          method: "POST", headers: headers(false), body: fd,
+        });
+        const data = await res.json();
+        if (handledExpiry(res, data)) return;
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        renderGrid(data.preview);
+        renderGraph(data.graph);
+        notify(data.result.message, "ok");
+        input.value = "";
+      } catch (err) {
+        notify(err.message || "Upload failed", "err");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("quickAddBtn").addEventListener("click", async () => {
+      if (!sessionId) return;
+      const wellcode = (document.getElementById("qaWellcode").value || "").trim().toUpperCase();
+      const date = document.getElementById("qaDate").value;
+      const summary = (document.getElementById("qaSummary").value || "").trim();
+      if (!wellcode || !date || summary.length < 10) {
+        notify("Well code, date, and a summary (min 10 chars) are required.", "warn");
+        return;
+      }
+      const btn = document.getElementById("quickAddBtn");
+      btn.disabled = true;
+      try {
+        const payload = {
+          well: {
+            wellcode,
+            rig: document.getElementById("qaRig").value || null,
+            area: document.getElementById("qaArea").value || null,
+          },
+          report: {
+            wellcode, date, summary,
+            mudTypeName: document.getElementById("qaMud").value || null,
+            bitType: document.getElementById("qaBit").value || null,
+          },
+          generate_embedding: true,
+        };
+        const res = await fetch(`${API_BASE}/session/${sessionId}/ingest`, {
+          method: "POST", headers: headers(), body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (handledExpiry(res, data)) return;
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        const pv = await fetch(`${API_BASE}/session/${sessionId}/preview`, { headers: headers(false) });
+        if (pv.ok) renderGrid((await pv.json()).items);
+        await refreshGraph();
+        notify(`Added ${data.item.wellcode} ${data.item.date}.`, "ok");
+        ["qaSummary", "qaRig", "qaArea", "qaMud", "qaBit"].forEach((id) => (document.getElementById(id).value = ""));
+      } catch (err) {
+        notify(err.message || "Quick add failed", "err");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    function addChat(who, text, cls) {
+      const log = document.getElementById("chatLog");
+      const div = document.createElement("div");
+      div.className = "msg " + (cls || "");
+      div.innerHTML = `<div class="who">${who}</div><div class="text"></div>`;
+      div.querySelector(".text").textContent = text;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+      return div;
+    }
+
+    document.getElementById("chatForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!sessionId) return;
+      const input = document.getElementById("chatInput");
+      const q = input.value.trim();
+      if (!q) return;
+      addChat("You", q, "user");
+      input.value = "";
+      const btn = document.getElementById("chatBtn");
+      btn.disabled = true;
+      const pending = addChat("Assistant", "Thinking…");
+      try {
+        const res = await fetch(`${API_BASE}/query`, {
+          method: "POST", headers: headers(),
+          body: JSON.stringify({ question: q, answer_mode: "hybrid" }),
+        });
+        const data = await res.json();
+        if (res.status === 410) {
+          pending.querySelector(".text").textContent = data.detail || "Session expired.";
+          resetToStart(data.detail);
+          return;
+        }
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        pending.querySelector(".text").textContent =
+          (data.answer || "No answer.") + (data.context_count ? `\n\n[${data.context_count} sources]` : "");
+      } catch (err) {
+        pending.querySelector(".text").textContent = "Error: " + (err.message || "query failed");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("endBtn").addEventListener("click", async () => {
+      if (!sessionId || !confirm("Delete all data from this workspace?")) return;
+      const btn = document.getElementById("endBtn");
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${API_BASE}/session/${sessionId}/end`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        notify(data.message, "ok");
+        sessionId = null;
+        if (cy) { cy.destroy(); cy = null; }
+        document.getElementById("gridBody").innerHTML = "";
+        document.getElementById("legend").innerHTML = "";
+        document.getElementById("graphStatus").textContent = "";
+        ["uploadPanel", "graphPanel", "gridPanel", "chatPanel", "endPanel"].forEach(hide);
+        document.getElementById("sessionBadge").classList.add("hidden");
+        document.getElementById("startBtn").disabled = false;
+      } catch (err) {
+        notify(err.message || "Cleanup failed", "err");
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

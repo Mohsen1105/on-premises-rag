@@ -35,16 +35,38 @@ through the FastAPI service.
 
 ## Daily and manual synchronization
 
-While FastAPI is running, it starts one scheduled refresh per day at 07:00
-Asia/Tehran. If it starts later that day, it catches up on the missed run.
+While FastAPI is running, it starts one scheduled refresh per day at
+`DRILLING3_SYNC_TIME` (HH:MM, Asia/Tehran, default 07:00). If it starts later
+that day, it catches up on the missed run. A failed refresh is tried again
+after 30 minutes and leaves the graph as it was.
 The Streamlit sidebar also provides **همگام‌سازی دستی** and shows the last
-successful refresh. Both triggers read the Drilling3 report projection through
-a consistent, read-only SQL transaction and reconcile the managed Neo4j
+successful refresh. Both triggers read the live
+Drilling3 without holding locks that make DDR saves wait: with `SNAPSHOT`
+isolation when the database allows it, otherwise `READ COMMITTED`. In the
+second case a save made during the few seconds of reading can be picked up in
+part; the next refresh completes it. They reconcile the managed Neo4j
 records by their source keys. Records missing from the source are retired
 from the active graph, retaining their properties. The refresh rebuilds
 embeddings only for new or changed summaries or when an embedding is missing.
 Graph and vector changes are committed together. The hosted DDR deployment
 needs its own connection and enablement.
+
+## Turning it on and off on a Windows server
+
+`rag.ps1` works on two things: the Neo4j Windows service (`neo4j`) and a
+scheduled task named `DDR RAG API` that runs the API at startup. Run it in
+PowerShell opened as administrator.
+
+```powershell
+.\rag.ps1 status
+.\rag.ps1 off
+.\rag.ps1 on
+```
+
+`off` stops both, frees their memory and keeps them off after a reboot. `on`
+starts them, waits until the API answers, and lets them start on their own
+again. Nothing is deleted. The desktop scripts (`start.bat`, `stop.bat`) are
+separate.
 
 ## Mapping
 

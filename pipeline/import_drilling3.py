@@ -19,7 +19,35 @@ from graph_rag.wellcodes import normalize_wellcode
 from pipeline.drilling3_source import SOURCES, WELLS
 from pipeline.load_graph import setup_schema
 
+# A pooled connection can come back with its old isolation level and an open transaction, which would block
+# DDR saves. One connection a day needs no pool.
+pyodbc.pooling = False
+
 LOCAL_SQL = "Driver={ODBC Driver 17 for SQL Server};Server=lpc:.;Database=Drilling3;Trusted_Connection=yes;TrustServerCertificate=yes"
+
+
+def open_source():
+    """Connect to the live Drilling3 without making the DDR site's saves wait.
+
+    Reads the rows as they were at one moment (SNAPSHOT) when the database allows it. Otherwise reads
+    committed rows and holds no lock after each read; never SERIALIZABLE, which blocks saves until the end.
+    If this connection has to wait more than 10 seconds, or meets a deadlock, it gives up and DDR goes on.
+    """
+    connection = pyodbc.connect(get_settings().rdbms_conn_string or LOCAL_SQL, timeout=5, autocommit=True)
+    try:
+        connection.timeout = 120
+        with closing(connection.cursor()) as cursor:
+            cursor.execute("SET DEADLOCK_PRIORITY LOW")
+            cursor.execute("SET LOCK_TIMEOUT 10000")
+            allowed = cursor.execute(
+                "SELECT snapshot_isolation_state FROM sys.databases WHERE database_id = DB_ID()").fetchval()
+            level = "SNAPSHOT" if allowed == 1 else "READ COMMITTED"
+            cursor.execute(f"SET TRANSACTION ISOLATION LEVEL {level}")
+        connection.autocommit = False
+    except Exception:
+        connection.close()
+        raise
+    return connection
 
 
 def sql_rows(connection, query):
@@ -282,8 +310,7 @@ def main():
     parser.add_argument("--refresh-completion", action="store_true",
                         help="Add cement jobs and casing details to an existing Drilling3 snapshot")
     args = parser.parse_args()
-    conn_string = get_settings().rdbms_conn_string or LOCAL_SQL
-    with closing(pyodbc.connect(conn_string, timeout=5)) as connection:
+    with closing(open_source()) as connection:
         snapshot = read_snapshot(connection)
     _, wells, days, groups, formations, events = snapshot
     print(f"Drilling3: {len(wells)} wells, {len(days)} report days, {len(formations)} formation observations, {len(events)} event candidates")

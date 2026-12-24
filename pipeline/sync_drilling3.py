@@ -3,13 +3,11 @@
 from contextlib import closing
 from itertools import islice
 
-import pyodbc
-
 from graph_rag.config import get_settings
 from graph_rag.embeddings import get_embedding_model
 from graph_rag.neo4j_client import get_driver
 from graph_rag.wells import clear_well_code_cache
-from pipeline.import_drilling3 import LOCAL_SQL, read_snapshot, write_records
+from pipeline.import_drilling3 import open_source, read_snapshot, write_records
 from pipeline.drilling3_source import SOURCES
 
 MANAGED_LINKS = [relation for _, _, relation, _ in SOURCES] + [
@@ -19,11 +17,7 @@ MANAGED_LINKS = [relation for _, _, relation, _ in SOURCES] + [
 
 
 def load_source():
-    connection_string = get_settings().rdbms_conn_string or LOCAL_SQL
-    with closing(pyodbc.connect(connection_string, timeout=5)) as connection:
-        connection.timeout = 120
-        with closing(connection.cursor()) as cursor:
-            cursor.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+    with closing(open_source()) as connection:
         return read_snapshot(connection)
 
 

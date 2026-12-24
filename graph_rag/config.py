@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from datetime import datetime, time
 from functools import lru_cache
 
 try:
@@ -23,6 +24,8 @@ class Settings:
     api_port: int = 8002
     rdbms_conn_string: str = ""
     drilling3_sync_enabled: bool = False
+    # Daily refresh time, HH:MM in Tehran
+    drilling3_sync_time: time = time(7)
     # Tag for user-submitted data; when set, queries only search this dataset (public demo site)
     graph_dataset: str = ""
     ingest_api_key: str = ""
@@ -34,6 +37,13 @@ class Settings:
     allow_ddr_edit: bool = False
     # Require every newly created object to link to at least one existing node
     require_object_link: bool = True
+
+
+def _sync_time(value: str) -> time:
+    try:
+        return datetime.strptime(value.strip() or "07:00", "%H:%M").time()
+    except ValueError:
+        raise ValueError(f"DRILLING3_SYNC_TIME must be HH:MM, for example 03:00, not {value!r}") from None
 
 
 def _load_settings() -> Settings:
@@ -50,6 +60,7 @@ def _load_settings() -> Settings:
         api_port=int(os.getenv("API_PORT", "8002")),
         rdbms_conn_string=os.getenv("RDBMS_CONN_STRING", ""),
         drilling3_sync_enabled=os.getenv("DRILLING3_SYNC_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
+        drilling3_sync_time=_sync_time(os.getenv("DRILLING3_SYNC_TIME", "")),
         graph_dataset=os.getenv("GRAPH_DATASET", "").strip(),
         ingest_api_key=os.getenv("INGEST_API_KEY", "").strip(),
         admin_api_key=os.getenv("ADMIN_API_KEY", "").strip(),

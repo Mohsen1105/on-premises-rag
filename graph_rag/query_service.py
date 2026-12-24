@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from graph_rag.answers import format_cypher_records_as_answer, format_mud_phrase_answer, generate_simple_answer
 from graph_rag.bit_types import BIT_TYPE_DISPLAY, BIT_TYPE_OPTIONAL_MATCH, bit_type_from_row
 from graph_rag.config import get_settings
+from graph_rag.cypher_guard import ensure_read_only_cypher, read_session
 from graph_rag.cypher_utils import apply_limit, count_subquery, strip_cypher
 from graph_rag.dataset_filter import active_dataset, report_dataset_filter
 from graph_rag.drilling_report import ReportLanguage, build_report, report_language
@@ -365,8 +366,9 @@ async def run_llm_cypher_query(request: QueryRequest) -> QueryResponse:
         logger.info("Deep analysis: generating Cypher for %r", request.question)
         cypher_query = strip_cypher(await generate_cypher_query(request.question))
         logger.info("Generated Cypher: %s", cypher_query)
+        ensure_read_only_cypher(cypher_query)
 
-        with get_driver().session() as session:
+        with read_session() as session:
             cypher_records, total_count, limited_cypher = _execute_cypher_with_limit(
                 session, cypher_query, request.limit
             )
@@ -765,6 +767,11 @@ async def process_query(request: QueryRequest) -> QueryResponse:
                 request.date_to, request.limit,
             )
             return QueryResponse(**report)
+        if request.answer_mode == "assistant":
+            # DDR AI Assistant: fixed-rule report or a search of the well's own reports, never the LLM.
+            from graph_rag.assistant_mode import run_assistant_query
+
+            return QueryResponse(**(await run_assistant_query(request)))
         if request.answer_mode == "llm":
             return await run_llm_cypher_query(request)
         if request.answer_mode == "hybrid":
@@ -780,6 +787,14 @@ async def process_query(request: QueryRequest) -> QueryResponse:
             return QueryResponse(
                 answer=language.text("تهیهٔ گزارش مهندسی حفاری انجام نشد.",
                                      "The drilling engineering report could not be generated."),
+                sources=[], context_count=0, status="error",
+                answer_mode_used=request.answer_mode, language=language.code,
+            )
+        if request.answer_mode == "assistant":
+            language = ReportLanguage(report_language(request.question))
+            return QueryResponse(
+                answer=language.text("پاسخ آماده نشد. کمی بعد دوباره بپرسید.",
+                                     "The answer could not be prepared. Ask again in a moment."),
                 sources=[], context_count=0, status="error",
                 answer_mode_used=request.answer_mode, language=language.code,
             )

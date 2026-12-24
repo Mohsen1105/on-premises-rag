@@ -266,6 +266,19 @@ def wants_summary(question):
     return bool(re.search(r"خلاصه|چکیده|\bsummar(?:y|ize|ise)\b|\bbrief(?:ly)?\b|\boverview\b", question, re.I))
 
 
+REPORT_REQUEST = re.compile(
+    r"گزارش[\s\u200c]*(?:کامل|مفصل|مهندسی|حفاری|عملیات|چاه)|مرور[\s\u200c]*عملیات"
+    r"|\b(?:drilling|engineering|detailed|full|well|operations?|daily)\s+report\b|\breport\s+(?:on|for|of)\s+(?:the\s+)?well\b",
+    re.IGNORECASE,
+)
+
+
+def is_report_request(question):
+    """A summary or a report of the well, which the fixed-rule report answers (assistant mode)."""
+    text = (question or "").casefold().replace("ي", "ی").replace("ك", "ک")
+    return wants_summary(text) or bool(REPORT_REQUEST.search(text))
+
+
 LINER_LAP = re.compile(
     r"\bliner\s+(?:lap|top)\b|\b(?:lap|top)\s+of\s+(?:the\s+)?liner\b"
     r"|(?:لبه|هم[\s‌-]*پوشانی)(?:[ٔ‌ی\s])*(?:بالای\s+)?(?:آستری|لاینر)"

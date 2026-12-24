@@ -83,6 +83,12 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
+def _query_auth_headers() -> dict:
+    """The API asks for QUERY_API_TOKEN on private-graph questions once it is set in .env."""
+    token = os.getenv("QUERY_API_TOKEN", "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def _ingest_headers(session_id: str | None = None) -> dict:
     headers: dict = {}
     ingest_key = os.getenv("INGEST_API_KEY", "").strip()
@@ -209,7 +215,7 @@ def query_rag_api(
         payload["date_to"] = date_to
 
     timeout = 300 if answer_mode in ("llm", "hybrid") else 60
-    headers = {"Content-Type": "application/json", **_ingest_headers(session_id)}
+    headers = {"Content-Type": "application/json", **_ingest_headers(session_id), **_query_auth_headers()}
     try:
         response = requests.post(f"{API_BASE_URL}/query", json=payload, headers=headers, timeout=timeout)
         if response.status_code == 200:

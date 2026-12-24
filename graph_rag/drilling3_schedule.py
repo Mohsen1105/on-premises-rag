@@ -2,20 +2,21 @@
 
 import asyncio
 import logging
-from datetime import datetime, time
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from graph_rag.config import get_settings
 from graph_rag.neo4j_client import get_driver
 from pipeline.sync_drilling3 import sync_drilling3
 
 logger = logging.getLogger(__name__)
 TEHRAN = ZoneInfo("Asia/Tehran")
-DAILY_TIME = time(7)
+RETRY_AFTER = timedelta(minutes=30)
 
 
 def due_slot(now):
     local = now.astimezone(TEHRAN)
-    return local.date().isoformat() if local.time() >= DAILY_TIME else None
+    return local.date().isoformat() if local.time() >= get_settings().drilling3_sync_time else None
 
 
 def persisted_status():
@@ -35,6 +36,7 @@ class Drilling3Sync:
         self.job = None
         self.trigger = None
         self.error = False
+        self.retry_at = None
 
     @property
     def running(self):
@@ -55,13 +57,16 @@ class Drilling3Sync:
                 logger.info("Drilling3 sync complete (%s): %s", trigger, counts)
         except Exception:
             self.error = True
+            # Do not read the live database again every 30 seconds while something is wrong.
+            self.retry_at = datetime.now(TEHRAN) + RETRY_AFTER
             logger.exception("Drilling3 sync failed (%s)", trigger)
 
     async def schedule(self):
         while True:
             try:
-                slot = due_slot(datetime.now(TEHRAN))
-                if slot and not self.running:
+                now = datetime.now(TEHRAN)
+                slot = due_slot(now)
+                if slot and not self.running and (self.retry_at is None or now >= self.retry_at):
                     status = await asyncio.to_thread(persisted_status)
                     last_slot = (status or {}).get("last_scheduled_slot") or ""
                     if status is not None and last_slot < slot:

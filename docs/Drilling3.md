@@ -35,16 +35,38 @@ through the FastAPI service.
 
 ## Daily and manual synchronization
 
-While FastAPI is running, it starts one scheduled refresh per day at 07:00
-Asia/Tehran. If it starts later that day, it catches up on the missed run.
+While FastAPI is running, it starts one scheduled refresh per day at
+`DRILLING3_SYNC_TIME` (HH:MM, Asia/Tehran, default 07:00). If it starts later
+that day, it catches up on the missed run. A failed refresh is tried again
+after 30 minutes and leaves the graph as it was.
 The Streamlit sidebar also provides **همگام‌سازی دستی** and shows the last
-successful refresh. Both triggers read the Drilling3 report projection through
-a consistent, read-only SQL transaction and reconcile the managed Neo4j
+successful refresh. Both triggers read the live
+Drilling3 without holding locks that make DDR saves wait: with `SNAPSHOT`
+isolation when the database allows it, otherwise `READ COMMITTED`. In the
+second case a save made during the few seconds of reading can be picked up in
+part; the next refresh completes it. They reconcile the managed Neo4j
 records by their source keys. Records missing from the source are retired
 from the active graph, retaining their properties. The refresh rebuilds
 embeddings only for new or changed summaries or when an embedding is missing.
 Graph and vector changes are committed together. The hosted DDR deployment
 needs its own connection and enablement.
+
+## Turning it on and off on a Windows server
+
+`rag.ps1` works on two things: the Neo4j Windows service (`neo4j`) and a
+scheduled task named `DDR RAG API` that runs the API at startup. Run it in
+PowerShell opened as administrator.
+
+```powershell
+.\rag.ps1 status
+.\rag.ps1 off
+.\rag.ps1 on
+```
+
+`off` stops both, frees their memory and keeps them off after a reboot. `on`
+starts them, waits until the API answers, and lets them start on their own
+again. Nothing is deleted. The desktop scripts (`start.bat`, `stop.bat`) are
+separate.
 
 ## Mapping
 
@@ -81,6 +103,40 @@ sends the persisted well code, a UTC date window, and the
 the configured `OILAI_READ_TOKEN` as a bearer token. The route returns
 date-scoped citations from the Drilling3 graph. The hosted DDR backend needs a
 private route to this API before it can use the local snapshot.
+
+
+## DDR AI Assistant
+
+RigOxin-Web (DDR) has an **AI Assistant** page that sends each question to
+`POST /query` with `answer_mode: "assistant"`. The mode never calls the LLM:
+
+- A question asking for a summary or a report of the well (for example
+  **«خلاصه عملیات حفاری را بده»** or “Summarize the drilling operations”)
+  gets the fixed-rule report described under Drilling Engineer mode.
+- Any other question ranks the selected well's own daily reports by meaning,
+  with a word match for reports that have no embedding. Ranking only that
+  well's reports avoids the global vector index, whose top matches across all
+  wells often contain none from the selected well.
+- The well is required. The answer follows the question's language.
+
+DDR sends the persisted well code, an optional Gregorian `date_from` and
+`date_to`, and `limit`. On this private graph `/query` needs
+`QUERY_API_TOKEN` as a bearer token when the caller is on another machine.
+Set the same value in DDR's server-only `GraphRag:Token`. With no token set,
+only callers on this machine can ask.
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8002/query -H "Content-Type: application/json" `
+  -H "Authorization: Bearer $env:QUERY_API_TOKEN" `
+  -d '{"question":"Summarize the drilling operations","wellcode":"CK-033","limit":10,"answer_mode":"assistant"}'
+```
+
+`GET /health` shows `query_auth`: `bearer`, `loopback_only`, or
+`open_public_dataset` for a public demo deployment.
+
+Keep the API on a private address that only the DDR server can reach. The
+`/oil-ai/*` read routes, `/wells` and the demo session routes are not covered
+by the query token.
 
 
 ## Drilling Engineer mode

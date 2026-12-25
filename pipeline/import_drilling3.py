@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from calendar import monthrange
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import time
@@ -61,8 +62,12 @@ def report_date(value):
     if value is None:
         return None, None, "missing_date"
     if 1300 <= value.year < 1753:
+        day = value.day
+        # DDR packs Jalali days that a Gregorian month lacks (31 Tir) as its last day plus seconds; see DrillDate.cs.
+        if value.hour == value.minute == 0 and value.second < 8 and day == monthrange(value.year, value.month)[1]:
+            day += value.second
         try:
-            converted = jdatetime.date(value.year, value.month, value.day).togregorian()
+            converted = jdatetime.date(value.year, value.month, day).togregorian()
         except ValueError:
             return None, "PERSIAN", "invalid_persian_date"
         return converted, "PERSIAN", "converted_valid"

@@ -6,7 +6,7 @@ SELECT b.Id, b.WellCode, b.FieldName AS area, b.WellNo AS wellNo,
        b.Location AS location, b.Operator AS operator, b.Client AS client,
        b.UtmEast AS xutm, b.UtmNorth AS yutm, b.Latitude AS latitude,
        b.Longitude AS longitude, b.RTE AS rte, b.GLE AS gle,
-       b.StartDate, b.SpudDate, b.EndDate
+       b.StartDate, b.SpudDate, b.EndDate, b.SpudTime AS spudTime
 FROM Drill.BaseForm b
 LEFT JOIN Drill.Rig r ON r.Id = b.RigId
 LEFT JOIN BaseTable.RigContractor c ON c.Id = b.RigContractorId

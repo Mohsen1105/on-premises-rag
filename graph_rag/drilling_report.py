@@ -92,7 +92,9 @@ def load_report_rows(code, start, end):
               AND ($end IS NULL OR d.date <= date($end)){well_scope}{report_scope}
             OPTIONAL MATCH (d)-[:HAS_DAILY_DEPTH|HAS_OPERATION_BLOCK|USED_MUD|HAS_SURVEY_STATION|
                                 HAS_DIRECTIONAL_SECTION|HAS_CASING_LINER_SECTION|HAS_CEMENT_JOB]->(n:Drilling3Record)
-            RETURN toString(d.date) AS day, toString(w.spudDate) AS spud,
+            RETURN toString(d.date) AS day, toString(w.spudDate) AS spud, w.spudTime AS spud_time,
+                   toString(w.startDate) AS started,
+                   d.summary AS summary,
                    head([label IN labels(n) WHERE label IN $labels]) AS kind,
                    properties(n) AS record
             ORDER BY day, n.sourceId
@@ -549,19 +551,26 @@ def build_report(question, wellcode, date_from, date_to, limit):
         day_rows = days[row["day"]]
         if row["kind"]:
             day_rows[row["kind"]].append(row["record"])
-    if not any(days.values()):
+        if row.get("summary") and not day_rows["Summary"]:
+            day_rows["Summary"].append({"text": row["summary"]})
+    if not any(items for records in days.values() for kind, items in records.items() if kind in RECORD_TYPES):
         return result(text("برای چاه **{code}** رکورد ساختاریافتهٔ مهندسی در این بازه پیدا نشد.",
                            "No structured engineering records were found for well **{code}** in this range.", code=code),
                       status="no_results")
     sections = report_sections(question)
-    if wants_summary(question):
+    if wants_summary(question) and start is None and len(sections) == 4:
+        # The whole well from its first day. With a later start, holes could not be numbered.
+        from graph_rag.well_story import tell
+        answer = tell(code, rows[0], days, lang)
+    elif wants_summary(question):
         answer = short_report(code, rows[0]["spud"], days, lang, sections)
     else:
         answer = detailed_report(code, rows[0]["spud"], days, lang, sections)
 
     sources = []
     for day, records in reversed(days.items()):
-        counts = {kind: len(items) for kind, items in records.items() if items}
+        counts = {kind: len(items) for kind, items in records.items()
+                  if items and kind in RECORD_TYPES}
         if counts:
             sources.append({
                 "wellcode": code, "date": day, "display_date": local_date(day),

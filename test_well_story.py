@@ -66,7 +66,7 @@ def test_tells_the_well_in_drilling_order(monkeypatch):
         "The hole was drilled vertically to a depth of 100 m. "
         f'The 20" casing was run to 98 m ({day(4)}). It was cemented on {day(5)}. '
         "Cement returns were observed (time log: “Test line, mix & pump 500 sxs CMT, OBS. good CMT on surf. W/ full return”).",
-        f"Drilling of the second hole commenced on {day(6)} using a mud weight of 75 pcf; first recorded on {day(7)}. "
+        f"Drilling of the second hole commenced on {day(6)}; the first mud weight recorded was 75 pcf, on {day(7)}. "
         "The hole was drilled vertically to a depth of 1,500 m. "
         f'The 13 5/8" × 13 3/8" casing was run to 1,495 m ({day(8)}). It was cemented on {day(9)}. '
         "No cement returns were observed (time log: “Mix and pump 900 sxs CMT, displace same, "
@@ -109,7 +109,7 @@ def test_directional_phase_without_casing_reports_programme_changes(monkeypatch)
     answer = summary(monkeypatch, rows)["answer"]
     assert "No casing or liner run is recorded for this hole yet" in answer
     assert "A sidetrack was recorded on" in answer
-    assert "mentions a programme change: “Drilling program was revised by client; hold casing.”" in answer
+    assert "mentions a programme change: “POOH. Drilling program was revised by client; hold casing.”" in answer
     assert "The maximum angle is not recorded" in answer
 
 
@@ -142,6 +142,14 @@ def test_liner_lap_comes_from_the_form_or_the_time_log(monkeypatch):
     assert "says: “RIH to 2010 m, tag CMT 30 m above liner top, drill out same”" in summary(monkeypatch, [*WELL, log])["answer"]
 
 
+def test_first_mud_weight_from_a_later_remark_keeps_its_own_date(monkeypatch):
+    rows = [*drill(2, 0, 50), said(2, "Drilling / Mixing", "Make 132 pcf mud in reserve tank"),
+            *drill(3, 50, 90), said(3, "Drilling / Circulation", "Cont. circ & increase MW F/78to 80 pcf as program")]
+    expected = f"commenced on {drilling_report.local_date('2026-04-02')}; the first mud weight recorded was 78 pcf, on " \
+               f"{drilling_report.local_date('2026-04-03')}, from the time log."
+    assert expected in summary(monkeypatch, rows)["answer"]
+
+
 def test_tagging_a_bare_liner_lap_is_reported_without_cement(monkeypatch):
     rows = [*WELL, said(18, "Drilling / Round Trip", 'RIH to 2010 m, tagged 7" L.Lap w/5 klb'),
             said(19, "Drilling / Back Reaming", "W&R to 2850 mt, tagged CMT")]
@@ -157,6 +165,27 @@ def test_displacement_mud_stands_in_when_no_weight_was_recorded(monkeypatch):
     answer = summary(monkeypatch, rows)["answer"]
     assert "the mud weight is not recorded. The mud weighed 83 pcf when this hole was later cemented (time log)." in answer
     assert "Cement returns were observed" in answer
+
+
+def test_kop_written_in_the_reports_is_used_when_the_form_has_none(monkeypatch):
+    rows = [*drill(2, 0, 500), said(3, "Waiting / Other", "Wait on diesel. Confirm K.O.P by geologist @ 500 m"),
+            said(4, "Waiting / Other", "Confirm K.O.P by geologist @ 500 m, NL-NG"),
+            *drill(4, 500, 900, DIRECTIONAL), row(5, "DirectionalSection", KOP=0.0, SideTrack=False)]
+    expected = "Wait on diesel. Confirm K.O.P by geologist @ 500 m"
+    assert f"(KOP) was at 500 m (report of {drilling_report.local_date('2026-04-03')}: “{expected}”)" in summary(monkeypatch, rows)["answer"]
+    assert "Kickoff point (KOP): 500 m" in summary(monkeypatch, rows, "Full drilling report for this well")["answer"]
+
+
+def test_full_report_lists_each_string_once(monkeypatch):
+    answer = summary(monkeypatch, [*WELL, *FORM_COPIES], "Full drilling report for this well")["answer"]
+    casing = answer.split("#### Casing, liners, and cementing")[1]
+    assert casing.count("- ") == 3 and casing.count('7" liner') == 1
+    assert "Cement returns: **0**" not in casing
+
+
+def test_full_report_folds_copied_form_rows_when_the_log_has_no_run(monkeypatch):
+    answer = summary(monkeypatch, [*drill(2, 0, 100), *FORM_COPIES], "Full drilling report for this well")["answer"]
+    assert answer.count("**Liner**. Size: 7.") == 1 and answer.count("(3 entries)") == 2
 
 
 def test_wells_without_a_logged_run_use_the_forms(monkeypatch):
@@ -217,5 +246,5 @@ def test_real_activity_names(monkeypatch):
     day = lambda number: drilling_report.local_date(f"2026-04-{number:02}")
     assert "drilled vertically to a depth of 700 m" in answer
     assert f"Directional drilling began on {day(4)} from a depth of 700 m. " \
-           "The kick-off point (KOP) is not recorded on the Directional form." in answer
+           "The kick-off point (KOP) is not recorded." in answer
     assert "drilled directionally to a depth of 1,200 m" in answer

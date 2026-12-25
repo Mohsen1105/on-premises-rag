@@ -1,4 +1,4 @@
-"""The whole-well summary: rig-up, each hole with its casing and cement, then the directional phase."""
+"""The whole-well summary: fleet move and rig set-up, each hole with its casing and cement, then the directional phase."""
 
 import pytest
 
@@ -9,7 +9,7 @@ DIRECTIONAL = "Drilling / Directional Drilling Time"
 
 
 def row(day, kind, **fields):
-    return {"day": f"2026-04-{day:02}", "kind": kind, "spud": "2026-04-02", "spud_time": "06:30:00",
+    return {"day": f"2026-04-{day:02}", "kind": kind, "spud": "2026-04-02", "spud_time": "06:30:00", "started": "2026-03-25",
             "record": fields}
 
 
@@ -19,11 +19,8 @@ def drill(day, start, end, path=VERTICAL):
 
 
 WELL = [
-    row(1, "OperationBlock", activity_path="Rig Move / Rig Up", start_time="12:00:00", end_time="18:30:00"),
-    row(1, "OperationBlock", activity_path="Rig Move / Rig Up", start_time="06:00:00", end_time="12:00:00"),
     *drill(2, 0, 50), row(2, "MudProperties", reportedWeight=65.0),
     *drill(3, 50, 100), row(3, "MudProperties", reportedWeight=68.0),
-    row(4, "OperationBlock", activity_path="Casing / Rig Up", start_time="01:00:00", end_time="02:00:00"),
     row(4, "CasingLinerSection", stringType="Casing", stringSize="20", ShoeDepth=60.0),
     row(4, "CasingLinerSection", stringType="Casing", stringSize="20", ShoeDepth=98.0),
     row(5, "CementJob", jobType="Casing", stringSize='20"', cementReturn=30.0, jobFailed=False),
@@ -49,7 +46,8 @@ def test_tells_the_well_in_drilling_order(monkeypatch):
     answer = summary(monkeypatch, WELL)["answer"]
     day = lambda number: drilling_report.local_date(f"2026-04-{number:02}")
     assert answer.split("\n\n") == [
-        f"The rig was set up on well AB-123 on {day(1)} at 18:30. The well was spudded on {day(2)} at 06:30.",
+        f"The fleet began moving to the location of well AB-123 on {drilling_report.local_date('2026-03-25')}. "
+        f"The rig was set up on well AB-123 on {day(2)} at 06:30 (spud).",
         f"Drilling of the first hole commenced on {day(2)} using a mud weight of 65 pcf. "
         "The hole was drilled vertically to a depth of 100 m. "
         f"Casing size 20 was run on {day(4)}, with the shoe at 98 m. "
@@ -79,12 +77,12 @@ def test_persian_summary_has_the_same_steps(monkeypatch):
 
 
 def test_missing_facts_are_named_not_guessed(monkeypatch):
-    rows = [{**item, "spud": None} for item in drill(2, 0, 50)]
+    rows = [{**item, "spud": None, "started": None} for item in drill(2, 0, 50)]
     answer = summary(monkeypatch, rows)["answer"]
-    assert "does not record when the rig was set up" in answer
+    assert answer.startswith("The date the rig was set up on well AB-123 (spud) is not recorded.")
     assert "the mud weight is not recorded" in answer
     assert "No casing or liner run is recorded for this hole yet" in answer
-    assert "spudded" not in answer and "irectional" not in answer
+    assert "fleet" not in answer and "irectional" not in answer
 
 
 def test_directional_phase_without_casing_reports_programme_changes(monkeypatch):
@@ -127,8 +125,7 @@ def test_programme_change_wording(line, found):
     assert bool(well_story.PROGRAMME_CHANGE.search(line)) is found
 
 
-def test_real_activity_names_without_a_rig_up_entry(monkeypatch):
-    """CK-033 logs no rig-up: rig service and rig repairs must not be taken for one."""
+def test_real_activity_names(monkeypatch):
     rows = [
         row(1, "OperationBlock", activity_path="Drilling / Survey / Rig Service / Rig Service /  /  / "),
         row(1, "OperationBlock", activity_path="Waiting / Contractor Repair / Rig Accessory / Rig Accessory / Top Drive / "),
@@ -138,10 +135,8 @@ def test_real_activity_names_without_a_rig_up_entry(monkeypatch):
         *drill(5, 900, 1200, "Drilling / Drilling Time / Rotary Drilling ( with  DHM) /  /  / "),
         row(6, "DirectionalSection", KOP=0.0, SideTrack=False),
     ]
-    answer = summary(monkeypatch, [{**item, "started": "2026-03-25"} for item in rows])["answer"]
+    answer = summary(monkeypatch, rows)["answer"]
     day = lambda number: drilling_report.local_date(f"2026-04-{number:02}")
-    assert "does not record when the rig was set up on well AB-123. " \
-           f"The start date on the well form is {drilling_report.local_date('2026-03-25')}. The well was spudded" in answer
     assert "drilled vertically to a depth of 700 m" in answer
     assert f"Directional drilling began on {day(4)} from a depth of 700 m. " \
            "The kick-off point (KOP) is not recorded on the Directional form." in answer

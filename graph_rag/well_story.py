@@ -1,6 +1,6 @@
 """The summary of a whole well, told in the order it was drilled.
 
-Rig-up, then each hole (mud weight, depth, casing, cement returns), then the directional phase (KOP, maximum
+Fleet move and rig set-up, then each hole (mud weight, depth, casing, cement returns), then the directional phase (KOP, maximum
 angle, casing or a changed programme). A hole ends where the next casing or liner string was run. Every
 sentence comes from a DDR record; what is not recorded is said to be missing, never guessed.
 """
@@ -23,7 +23,6 @@ ORDINALS = (
     ("ششم", "sixth"), ("هفتم", "seventh"), ("هشتم", "eighth"), ("نهم", "ninth"), ("دهم", "tenth"),
 )
 DRILLING = {"drilling time", "vertical drilling time", "directional drilling time"}
-RIG_UP = re.compile(r"\brig(?:ging)?[\s-]*up\b")
 PROGRAMME_CHANGE = re.compile(
     r"\bprogram(?:me)?\s+(?:(?:was|is|has|been)\s+){0,2}(?:chang|modif|revis|amend)\w*"
     r"|\b(?:chang|modif|revis|amend)\w*\s+(?:(?:in|of|to|the|drilling|well|casing)\s+){0,4}program(?:me)?\b"
@@ -35,10 +34,6 @@ PROGRAMME_CHANGE = re.compile(
 
 def activity(operation):
     return {part.strip().casefold() for part in (operation.get("activity_path") or "").split("/")}
-
-
-def in_order(operations):
-    return sorted(operations, key=lambda row: str(row.get("start_time") or ""))
 
 
 def clock(value):
@@ -53,22 +48,6 @@ def inches(size):
         return None
     whole, top, bottom = match.groups()
     return round(float(whole) + (int(top) / int(bottom) if top and int(bottom) else 0), 3)
-
-
-def rig_up_finished(days):
-    """End of the last rig-up logged before drilling began; later ones are for casing or logging tools."""
-    found = None
-    for day, records in days.items():
-        for operation in in_order(records["OperationBlock"]):
-            path = activity(operation)
-            if path & DRILLING:
-                return found
-            if any(RIG_UP.search(part) for part in path):
-                end = clock(operation.get("end_time"))
-                found = day, "24:00" if end == "00:00" else end
-        if drilled(records):
-            return found
-    return found
 
 
 def drilled(records):
@@ -223,25 +202,22 @@ def directional_sentences(days, start, lang):
     return sentences
 
 
-def opening(code, well, days, lang):
+def opening(code, well, lang):
+    """The start date is when the fleet begins to move; the rig is set up, ready to drill, at the spud date and time."""
     text = lang.text
-
-    def moment(day, time):
-        shown = local_date(day)
-        return text("{day} ساعت {time}", "{day} at {time}", day=shown, time=time) if time else shown
-
-    rig_up = rig_up_finished(days)
-    rig = (text("دکل روی چاه {code} در {when} برپا شد.", "The rig was set up on well {code} on {when}.",
-                code=code, when=moment(*rig_up))
-           if rig_up else text("زمان برپایی دکل روی چاه {code} در گزارش زمانی ثبت نشده است.",
-                               "The time log does not record when the rig was set up on well {code}.", code=code))
-    sentences = [rig]
-    if not rig_up and well.get("started"):
-        sentences.append(text("تاریخ شروع در فرم چاه {day} است.", "The start date on the well form is {day}.",
-                              day=local_date(well["started"])))
+    sentences = []
+    if well.get("started"):
+        sentences.append(text("جابه‌جایی ناوگان به سمت موقعیت چاه {code} در {day} آغاز شد.",
+                              "The fleet began moving to the location of well {code} on {day}.",
+                              code=code, day=local_date(well["started"])))
     if well.get("spud"):
-        sentences.append(text("حفاری چاه در {when} آغاز شد (اسپاد).", "The well was spudded on {when}.",
-                              when=moment(well["spud"], clock(well.get("spud_time")))))
+        day, time = local_date(well["spud"]), clock(well.get("spud_time"))
+        when = text("{day} ساعت {time}", "{day} at {time}", day=day, time=time) if time else day
+        sentences.append(text("دکل روی چاه {code} در {when} برپا شد (اسپاد).",
+                              "The rig was set up on well {code} on {when} (spud).", code=code, when=when))
+    else:
+        sentences.append(text("تاریخ برپایی دکل (اسپاد) روی چاه {code} ثبت نشده است.",
+                              "The date the rig was set up on well {code} (spud) is not recorded.", code=code))
     return sentences
 
 
@@ -291,7 +267,7 @@ def drilling_sentences(number, days, start, above, lang):
 def tell(code, well, days, lang):
     """One paragraph per step, for all the reports of one well in date order."""
     text = lang.text
-    paragraphs = [opening(code, well, days, lang)]
+    paragraphs = [opening(code, well, lang)]
     start = directional_start(days)
     strings = casing_strings(days)
     assign_cement(days, strings)

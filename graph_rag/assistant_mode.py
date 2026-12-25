@@ -1,6 +1,7 @@
 """Assistant mode for the DDR AI Assistant (RigOxin-Web).
 
-One question box, two paths, no LLM:
+One question box, three paths, no LLM:
+- mud losses, and when casing, liners and cement were done, are answered from recorded facts (well_answers);
 - a summary or report of the well goes to the fixed-rule engineering report (drilling_report.build_report);
 - any other question ranks the selected well's own daily reports by meaning (embeddings), with a keyword
   fallback for reports that have no embedding.
@@ -23,6 +24,7 @@ from graph_rag.cypher_guard import read_session
 from graph_rag.dataset_filter import report_dataset_filter, well_dataset_filter
 from graph_rag.drilling_report import ReportLanguage, build_report, is_report_request, local_date, report_language
 from graph_rag.embeddings import get_embedding_model
+from graph_rag.well_answers import answer_topic, question_topic
 from graph_rag.wells import effective_wellcode
 
 logger = logging.getLogger(__name__)
@@ -171,6 +173,9 @@ async def run_assistant_query(request) -> Dict:
         return {"answer": lang.text("ابتدا یک چاه انتخاب کنید.", "Select a well first."), "sources": [],
                 "context_count": 0, "status": "selection_required", "answer_mode_used": ASSISTANT_MODE,
                 "language": lang.code}
+    if topic := question_topic(request.question):
+        return await run_in_threadpool(answer_topic, topic, request.question, code, request.date_from,
+                                       request.date_to, request.limit)
     if is_report_request(request.question):
         return await run_in_threadpool(build_report, request.question, code, request.date_from,
                                        request.date_to, request.limit)

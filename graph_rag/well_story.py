@@ -13,12 +13,10 @@ from __future__ import annotations
 from datetime import date
 import re
 
-from graph_rag.drilling_report import highest_inclination, local_date, measured_depths, positive
+from graph_rag.drilling_report import MUD_UNIT, highest_inclination, local_date, measured_depths, positive
 
-# The DDR forms ask for mud weight in pcf and cement return in bbl.
-MUD_UNIT = "pcf"
+# The DDR form asks for cement return in bbl.
 RETURN_UNIT = "bbl"
-QUOTE_LENGTH = 160
 # Runs logged further apart than this belong to different strings.
 RUN_GAP_DAYS = 3
 # Drilling out a shoe or a rathole is not a new hole.
@@ -50,9 +48,12 @@ LAP = re.compile(
     rf"\b(?:tol|(?:top|lap)\s+of\s+(?:the\s+)?(?:[\d\s/\"”-]+)?(?:liner|lnr)|(?:liner|lnr|l\.)\s*(?:top|lap))\b", re.IGNORECASE)
 CEMENT_WORD = re.compile(rf"\b(?:{CEMENT}|toc)\b", re.IGNORECASE)
 TAGGED = re.compile(r"\btag", re.IGNORECASE)
+KOP = re.compile(r"\bk\.?\s?o\.?\s?p\b\.?[^\d@\n]{0,60}(?:@\s*(\d{3,5}(?:\.\d+)?)|(\d{3,5}(?:\.\d+)?)\s*mt?\b)", re.IGNORECASE)
 STUCK = re.compile(r"\bstuck\b", re.IGNORECASE)
-LOGGED_MUD = re.compile(
-    r"\b(?:m\.?w\.?|mud\s*weight)[^\d\n]{0,10}(\d{2,3}(?:\.\d+)?)\s*(?:pcf)\b|\b(\d{2,3}(?:\.\d+)?)\s*pcf\s+mud\b", re.IGNORECASE)
+# "MW: 66 pcf"; for "MW F/78 to 80 pcf" the weight until then, 78.
+MUD_WEIGHT = re.compile(
+    r"\b(?:m\.?w\.?|mud\s*weight)[^\d\n]{0,10}(\d{2,3}(?:\.\d+)?)\s*(?:(?:pcf)?\s*to\s*\d{2,3}(?:\.\d+)?\s*)?pcf\b", re.IGNORECASE)
+MUD_USED = re.compile(r"\b(\d{2,3}(?:\.\d+)?)\s*pcf\s+mud\b", re.IGNORECASE)
 PROGRAMME_CHANGE = re.compile(
     r"\bprogram(?:me)?\s+(?:(?:was|is|has|been)\s+){0,2}(?:chang|modif|revis|amend)\w*"
     r"|\b(?:chang|modif|revis|amend)\w*\s+(?:(?:in|of|to|the|drilling|well|casing)\s+){0,4}program(?:me)?\b"
@@ -85,6 +86,13 @@ def excerpt(text, match):
     if end < len(text):
         end = max(match.end(), text.rfind(" ", 0, end))
     return ("…" if start else "") + text[start:end].strip() + ("…" if end < len(text) else "")
+
+
+def report_texts(records):
+    """Everything written about a day: the time-log remarks and the report summary."""
+    texts = [row.get("description") for row in in_order(records["OperationBlock"])]
+    texts += [row.get("text") for row in records["Summary"]]
+    return [" ".join(text.split()) for text in texts if text]
 
 
 def clock(value):
@@ -173,6 +181,21 @@ def strings_on_form(days):
     return list(strings.values())
 
 
+def kop_from_log(days):
+    """(day, depth, quote): the last KOP written up to the start of directional drilling, and the first day it was."""
+    start = directional_start(days)
+    found = None
+    for day, records in days.items():
+        if found and start and day > start:
+            break
+        for text in report_texts(records):
+            if match := KOP.search(text):
+                depth = float(match.group(1) or match.group(2))
+                if not found or found[1] != depth:
+                    found = day, depth, excerpt(text, match)
+    return found
+
+
 def casing_strings(days):
     """Strings in running order, and form entries that the time log does not confirm."""
     logged, on_form = strings_in_log(days), strings_on_form(days)
@@ -207,8 +230,7 @@ def attach_cement(days, strings):
                   if pumped and pumped[0] <= day < until and (match := LAP.search(text))]
         string["lap"] = next((line for line in at_lap if CEMENT_WORD.search(line[1])), None)
         string["lap_tagged"] = next((line for line in at_lap if TAGGED.search(line[1])), None)
-        string["mud"] = next((float(match.group(1) or match.group(2)) for _, text in rows
-                              if (match := LOGGED_MUD.search(text))), None)
+        string["mud"] = next((float(match.group(1)) for _, text in rows if (match := MUD_USED.search(text))), None)
         key = "heightOnLinerLap" if string["kind"] == "liner" else "cementReturn"
         string["form"] = next(((day, row[key]) for day, row in forms
                                if positive(row.get(key)) and string_kind(row.get("jobType")) == string["kind"]
@@ -225,9 +247,13 @@ def first_mud(days):
                 if positive(row.get(key)) is not None:
                     return day, row[key], False
         for row in in_order(records["OperationBlock"]):
-            match = LOGGED_MUD.search(row.get("description") or "") if activity(row) & DRILLING else None
+            path, remark = (row.get("activity_path") or "").casefold(), row.get("description") or ""
+            if CEMENTING.search(path) or RUNNING.search(path):
+                continue
+            # "132 pcf mud" may be mud being mixed, except in a drilling remark.
+            match = MUD_WEIGHT.search(remark) or (MUD_USED.search(remark) if activity(row) & DRILLING else None)
             if match:
-                return day, float(match.group(1) or match.group(2)), True
+                return day, float(match.group(1)), True
     return None
 
 
@@ -301,6 +327,22 @@ def string_sentences(string, lang):
     return sentences + cement_sentences(string, lang)
 
 
+def unconfirmed_sentence(strings, lang):
+    return lang.text("در فرم جداری این رشته‌ها هم هست که راندن آن‌ها در گزارش زمانی پیدا نشد: {names}.",
+                     "The Casing form also lists strings whose running was not found in the time log: {names}.",
+                     names=lang.separator.join(string_name(string, lang) for string in strings))
+
+
+def string_bullets(days, lang):
+    """One bullet for each string in the time log; empty when the log has none and only the forms can answer."""
+    if not strings_in_log(days):
+        return []
+    strings, unconfirmed = casing_strings(days)
+    attach_cement(days, strings)
+    bullets = ["- " + " ".join(string_sentences(string, lang)) for string in strings]
+    return bullets + (["- " + unconfirmed_sentence(unconfirmed, lang)] if unconfirmed else [])
+
+
 def programme_changes(days, start, lang):
     """Sidetracks ticked on the Directional form, and daily-report lines that mention a changed programme."""
     text = lang.text
@@ -313,15 +355,9 @@ def programme_changes(days, start, lang):
             if row.get("SideTrack"):
                 sentences.append(text("انحراف جانبی (sidetrack) در {day} ثبت شده است.",
                                       "A sidetrack was recorded on {day}.", day=local_date(day)))
-        sources = [row.get("description") for row in records["OperationBlock"]]
-        sources += [row.get("text") for row in records["Summary"]]
-        for source in filter(None, sources):
-            line = next((line for line in source.splitlines() if PROGRAMME_CHANGE.search(line)), None)
-            if line:
-                line = " ".join(line.split())
-                at = max(0, PROGRAMME_CHANGE.search(line).start() - 40) if len(line) > QUOTE_LENGTH else 0
-                cut = line[at:at + QUOTE_LENGTH].strip()
-                quotes.append((day, ("…" if at else "") + cut + ("…" if at + QUOTE_LENGTH < len(line) else "")))
+        for source in report_texts(records):
+            if match := PROGRAMME_CHANGE.search(source):
+                quotes.append((day, excerpt(source, match)))
                 break
     for day, quote in quotes[:2]:
         sentences.append(text("در گزارش {day} به تغییر برنامه اشاره شده است: «{quote}».",
@@ -336,6 +372,7 @@ def directional_sentences(days, start, lang):
                 if positive(row.get("KOP")) is not None), None)
     peak = highest_inclination((day, row) for day, records in days.items() if day >= start
                                for row in records["SurveyStation"])
+    logged = None if kop else kop_from_log(days)
     first = measured_depths([days[start]])
     origin = positive(first[0]["fromPoint"]) if first else None
     began = (text("حفاری جهت‌دار در {day} از عمق {depth} آغاز شد.", "Directional drilling began on {day} from a depth of {depth}.",
@@ -345,8 +382,11 @@ def directional_sentences(days, start, lang):
     sentences = [began,
                  text("عمق آغاز انحراف (KOP) {depth} بود.", "The kick-off point (KOP) was at {depth}.",
                       depth=lang.number(kop, lang.metres)) if kop else
-                 text("عمق آغاز انحراف (KOP) در فرم Directional ثبت نشده است.",
-                      "The kick-off point (KOP) is not recorded on the Directional form.")]
+                 text("عمق آغاز انحراف (KOP) {depth} بود (گزارش {day}: «{quote}»).",
+                      "The kick-off point (KOP) was at {depth} (report of {day}: “{quote}”).",
+                      depth=lang.number(logged[1], lang.metres), day=local_date(logged[0]), quote=logged[2]) if logged else
+                 text("عمق آغاز انحراف (KOP) ثبت نشده است.",
+                      "The kick-off point (KOP) is not recorded.")]
     if peak:
         sentences.append(text("بیشترین زاویهٔ چاه {angle} در عمق MD {depth} بود ({day}).",
                               "The maximum angle reached in the well was {angle} at {depth} MD ({day}).",
@@ -394,12 +434,14 @@ def drilling_sentences(number, days, start, above, string, lang):
     before = [(day, records) for day, records in days if start is None or day < start]
     mud = first_mud(before or days)
     if mud:
-        later = text("؛ نخستین ثبت در {day}", "; first recorded on {day}", day=local_date(mud[0])) \
-            if mud[0] != days[0][0] else ""
         origin = text("، از گزارش زمانی", ", from the time log") if mud[2] else ""
-        sentences = [text("حفاری حفرهٔ {hole} در {day} با وزن گل {weight} آغاز شد{later}.",
-                          "Drilling of the {hole} hole commenced on {day} using a mud weight of {weight}{later}.",
-                          hole=hole, day=first, weight=lang.number(mud[1], MUD_UNIT), later=later + origin)]
+        weight = lang.number(mud[1], MUD_UNIT)
+        sentences = [text("حفاری حفرهٔ {hole} در {day} با وزن گل {weight} آغاز شد{origin}.",
+                          "Drilling of the {hole} hole commenced on {day} using a mud weight of {weight}{origin}.",
+                          hole=hole, day=first, weight=weight, origin=origin)] if mud[0] == days[0][0] else [
+            text("حفاری حفرهٔ {hole} در {day} آغاز شد؛ نخستین وزن گل ثبت‌شده {weight} در {later} است{origin}.",
+                 "Drilling of the {hole} hole commenced on {day}; the first mud weight recorded was {weight}, on {later}{origin}.",
+                 hole=hole, day=first, weight=weight, later=local_date(mud[0]), origin=origin)]
     else:
         sentences = [text("حفاری حفرهٔ {hole} در {day} آغاز شد؛ وزن گل ثبت نشده است.",
                           "Drilling of the {hole} hole commenced on {day}; the mud weight is not recorded.",
@@ -468,9 +510,7 @@ def tell(code, well, days, lang):
         paragraphs.append(paragraph)
         above = max(filter(None, (above, depth)), default=None)
     if unconfirmed:
-        paragraphs.append([text("در فرم جداری این رشته‌ها هم هست که راندن آن‌ها در گزارش زمانی پیدا نشد: {names}.",
-                                "The Casing form also lists strings whose running was not found in the time log: {names}.",
-                                names=lang.separator.join(string_name(entry, lang) for entry in unconfirmed))])
+        paragraphs.append([unconfirmed_sentence(unconfirmed, lang)])
     if start is not None:
         changes = programme_changes(days, start, lang)
         paragraphs.append(changes or [text("پس از آغاز حفاری جهت‌دار، تغییری در برنامهٔ حفاری ثبت نشده است.",

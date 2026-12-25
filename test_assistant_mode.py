@@ -85,8 +85,8 @@ def test_process_query_routes_a_summary_to_the_report(routes):
 
 
 def test_process_query_routes_other_questions_to_the_well_search(routes):
-    response = _ask("When did we have mud losses?")
-    assert routes == [("search", ("When did we have mud losses?", "CK-033", "2026-11-01", "2026-11-30", 5))]
+    response = _ask("When did we have stuck pipe?")
+    assert routes == [("search", ("When did we have stuck pipe?", "CK-033", "2026-11-01", "2026-11-30", 5))]
     assert response.answer_mode_used == "assistant_search"
 
 
@@ -107,7 +107,7 @@ def test_assistant_errors_do_not_show_internal_detail(monkeypatch, no_llm):
         raise RuntimeError("bolt://secret-host:7687 refused")
 
     monkeypatch.setattr(assistant_mode, "search_well_reports", broken)
-    response = _ask("When did we have mud losses?")
+    response = _ask("When did we have stuck pipe?")
     assert response.status == "error"
     assert "secret-host" not in response.answer
 

@@ -53,6 +53,11 @@ SOURCES = (
                m.MudLossUnits AS mudLossUnitsCode
         FROM Drill.MudData m LEFT JOIN BaseTable.MudType t ON t.Id = m.MudTypeId
     """),
+    ("MudFormationLoss", "FormationLoss", "HAS_FORMATION_LOSS", """
+        SELECT Id, BaseFormId, DrillDate, CreatedDate, FormationLoss AS lossBbl,
+               FormationLossHr AS lossTime, FormationLossMtr AS lossMetres
+        FROM Drill.MudFormationLoss
+    """),
     ("HydraulicBit", "BitRecord", "USED_BIT", """
         SELECT b.Id, b.BaseFormId, b.DrillDate, b.CreatedDate,
                CONVERT(varchar(12), b.BitTypeId) AS BitTypeCode, t.BitTypeName AS bitName,

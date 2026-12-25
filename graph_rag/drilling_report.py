@@ -13,6 +13,9 @@ from graph_rag.dataset_filter import report_dataset_filter, well_dataset_filter
 from graph_rag.neo4j_client import get_driver
 from graph_rag.wells import effective_wellcode, search_well_codes
 
+# The DDR forms ask for mud weight in pcf.
+MUD_UNIT = "pcf"
+
 RECORD_TYPES = {
     "DailyDepth": ("اندازه‌گیری عمق", "Depth measurements"),
     "OperationBlock": ("عملیات زمان‌بندی‌شده", "Logged operations"),
@@ -21,6 +24,7 @@ RECORD_TYPES = {
     "DirectionalSection": ("اطلاعات مسیر چاه", "Directional records"),
     "CasingLinerSection": ("جداری یا آستری", "Casing and liner records"),
     "CementJob": ("نتیجهٔ سیمان‌کاری", "Cement jobs"),
+    "FormationLoss": ("هرزروی سازند", "Formation losses"),
 }
 STAGES = {
     "vertical": ("حفاری عمودی", "Vertical drilling"),
@@ -91,7 +95,7 @@ def load_report_rows(code, start, end):
               AND ($start IS NULL OR d.date >= date($start))
               AND ($end IS NULL OR d.date <= date($end)){well_scope}{report_scope}
             OPTIONAL MATCH (d)-[:HAS_DAILY_DEPTH|HAS_OPERATION_BLOCK|USED_MUD|HAS_SURVEY_STATION|
-                                HAS_DIRECTIONAL_SECTION|HAS_CASING_LINER_SECTION|HAS_CEMENT_JOB]->(n:Drilling3Record)
+                                HAS_DIRECTIONAL_SECTION|HAS_CASING_LINER_SECTION|HAS_CEMENT_JOB|HAS_FORMATION_LOSS]->(n:Drilling3Record)
             RETURN toString(d.date) AS day, toString(w.spudDate) AS spud, w.spudTime AS spud_time,
                    toString(w.startDate) AS started,
                    d.summary AS summary,
@@ -102,6 +106,31 @@ def load_report_rows(code, start, end):
             code=code, start=start, end=end, labels=list(RECORD_TYPES), **(well_params | report_params),
         )
         return rows.data()
+
+
+def group_days(rows):
+    """{day: {record type: rows}} in date order, with the day's report text under Summary."""
+    days = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        day_rows = days[row["day"]]
+        if row["kind"]:
+            day_rows[row["kind"]].append(row["record"])
+        if row.get("summary") and not day_rows["Summary"]:
+            day_rows["Summary"].append({"text": row["summary"]})
+    return days
+
+
+def day_sources(code, days, lang):
+    sources = []
+    for day, records in reversed(days.items()):
+        counts = {kind: len(items) for kind, items in records.items()
+                  if items and kind in RECORD_TYPES}
+        if counts:
+            sources.append({
+                "wellcode": code, "date": day, "display_date": local_date(day),
+                "summary": lang.separator.join(f"{lang.text(*RECORD_TYPES[kind])} ({count})" for kind, count in counts.items()),
+            })
+    return sources
 
 
 def stage_for_day(records):
@@ -129,8 +158,7 @@ def mud_weight_text(rows, lang):
     bounds = low if low == high else lang.text("{low} تا {high}", "{low} to {high}", low=low, high=high)
     types = lang.separator.join(sorted({lang.label(r["mudTypeName"]) for r in rows if r.get("mudTypeName")}))
     suffix = f" ({types})" if types else ""
-    return lang.text("{bounds}{suffix}، واحد در منبع مشخص نشده", "{bounds}{suffix} (unit not recorded)",
-                     bounds=bounds, suffix=suffix)
+    return f"{bounds} {MUD_UNIT}{suffix}"
 
 
 def measured_depths(days):
@@ -208,46 +236,67 @@ def survey_lines(days, lang):
                 lines.append(lang.text("- عمق آغاز انحراف (KOP) {depth} در {day}.",
                                        "- Kickoff point (KOP): {depth} on {day}.",
                                        depth=lang.number(row["KOP"], lang.metres), day=local_date(day)))
+    if not any(positive(row.get("KOP")) for rows in days.values() for row in rows["DirectionalSection"]):
+        from graph_rag.well_story import kop_from_log
+        if kop := kop_from_log(days):
+            day, depth, quote = kop
+            lines.append(lang.text("- عمق آغاز انحراف (KOP) {depth}، از گزارش {day}: «{quote}».",
+                                   "- Kickoff point (KOP): {depth}, from the report of {day}: “{quote}”.",
+                                   depth=lang.number(depth, lang.metres), day=local_date(day), quote=quote))
     return lines
 
 
 def completion_lines(days, lang, *, casing, cement):
-    tubing = lang.text("جداری/آستری", "Casing/liner")
+    """The Casing and Cement form rows; a row copied from day to day is one line with its first and last day."""
+    lines = {}
     for day, rows in days.items():
         for row in rows["CasingLinerSection"] if casing else ():
-            yield lang.text(
-                "- {day}، **{kind}**، سایز {size}، عمق کفشک {shoe}، هم‌پوشانی آستری {lap}.",
-                "- {day}, **{kind}**. Size: {size}. Shoe depth: {shoe}. Liner overlap: {lap}.",
-                day=local_date(day), kind=lang.label(row.get("stringType"), tubing),
-                size=row.get("stringSize") or lang.unknown,
-                shoe=lang.number(positive(row.get("ShoeDepth")), lang.metres),
-                lap=lang.number(positive(row.get("LinerLap")), lang.metres),
-            )
+            lines.setdefault(casing_row_text(row, lang), []).append(day)
         for row in rows["CementJob"] if cement else ():
-            outcome = {
-                True: lang.text("ناموفق", "Failed"),
-                False: lang.text("عدم شکست ثبت شده", "Recorded as not failed"),
-                None: lang.unknown,
-            }[row.get("jobFailed")]
-            line = lang.text(
-                "- {day}، **سیمان‌کاری {kind}**، سایز {size}، عمق رشته {depth}. "
-                "سیمان برگشتی **{returned}**، ارتفاع سیمان روی هم‌پوشانی آستری **{lap}**، "
-                "ارتفاع داخل جداری {height}. وضعیت شکست عملیات: {outcome}.",
-                "- {day}, **cement job – {kind}**. Size: {size}. String depth: {depth}. "
-                "Cement returns: **{returned}**. Cement height over the liner lap: **{lap}**. "
-                "Cement height inside the casing: {height}. Job status: {outcome}.",
-                day=local_date(day), kind=lang.label(row.get("jobType"), tubing),
-                size=row.get("stringSize") or lang.unknown,
-                depth=lang.number(positive(row.get("stringDepth")), lang.metres),
-                returned=lang.number(row.get("cementReturn")),
-                lap=lang.number(row.get("heightOnLinerLap")),
-                height=lang.number(row.get("heightInsideCasing")), outcome=outcome,
-            )
-            if row.get("cementQuality"):
-                line += lang.text(" کیفیت ثبت‌شده: «{note}».", " Recorded quality note: “{note}”.", note=row["cementQuality"])
-            if row.get("failReason"):
-                line += lang.text(" علت ثبت‌شده: «{note}».", " Recorded failure reason: “{note}”.", note=row["failReason"])
-            yield line
+            lines.setdefault(cement_row_text(row, lang), []).append(day)
+    for line, dates in lines.items():
+        first, last = local_date(dates[0]), local_date(dates[-1])
+        when = first if first == last else lang.text("{first} تا {last} ({count} ثبت)", "{first} to {last} ({count} entries)",
+                                                     first=first, last=last, count=len(dates))
+        yield lang.text("- {when}، {line}", "- {when}, {line}", when=when, line=line)
+
+
+def casing_row_text(row, lang):
+    return lang.text(
+        "**{kind}**، سایز {size}، عمق کفشک {shoe}، هم‌پوشانی آستری {lap}.",
+        "**{kind}**. Size: {size}. Shoe depth: {shoe}. Liner overlap: {lap}.",
+        kind=lang.label(row.get("stringType"), lang.text("جداری/آستری", "Casing/liner")),
+        size=row.get("stringSize") or lang.unknown,
+        shoe=lang.number(positive(row.get("ShoeDepth")), lang.metres),
+        lap=lang.number(positive(row.get("LinerLap")), lang.metres),
+    )
+
+
+def cement_row_text(row, lang):
+    outcome = {
+        True: lang.text("ناموفق", "Failed"),
+        False: lang.text("عدم شکست ثبت شده", "Recorded as not failed"),
+        None: lang.unknown,
+    }[row.get("jobFailed")]
+    line = lang.text(
+        "**سیمان‌کاری {kind}**، سایز {size}، عمق رشته {depth}. "
+        "سیمان برگشتی **{returned}**، ارتفاع سیمان روی هم‌پوشانی آستری **{lap}**، "
+        "ارتفاع داخل جداری {height}. وضعیت شکست عملیات: {outcome}.",
+        "**cement job – {kind}**. Size: {size}. String depth: {depth}. "
+        "Cement returns: **{returned}**. Cement height over the liner lap: **{lap}**. "
+        "Cement height inside the casing: {height}. Job status: {outcome}.",
+        kind=lang.label(row.get("jobType"), lang.text("جداری/آستری", "Casing/liner")),
+        size=row.get("stringSize") or lang.unknown,
+        depth=lang.number(positive(row.get("stringDepth")), lang.metres),
+        returned=lang.number(row.get("cementReturn")),
+        lap=lang.number(row.get("heightOnLinerLap")),
+        height=lang.number(row.get("heightInsideCasing")), outcome=outcome,
+    )
+    if row.get("cementQuality"):
+        line += lang.text(" کیفیت ثبت‌شده: «{note}».", " Recorded quality note: “{note}”.", note=row["cementQuality"])
+    if row.get("failReason"):
+        line += lang.text(" علت ثبت‌شده: «{note}».", " Recorded failure reason: “{note}”.", note=row["failReason"])
+    return line
 
 
 def report_sections(question):
@@ -496,6 +545,11 @@ def detailed_report(code, spud, days, lang, sections):
         )])
     if sections & {"casing", "cement"}:
         lines.append(text("#### رشته‌های جداری و آستری و سیمان‌کاری", "#### Casing, liners, and cementing"))
+        from graph_rag.well_story import string_bullets
+        logged = string_bullets(days, lang)
+        if logged:
+            # The time log has the real dates; the forms repeat their rows from day to day.
+            return "\n\n".join([*lines, *logged])
         lines.extend(list(completion_lines(days, lang, casing="casing" in sections, cement="cement" in sections))
                      or [text("رکورد متناسب با این بخش در بازهٔ انتخاب‌شده پیدا نشد.",
                               "No matching records were found in the selected date range.")])
@@ -546,13 +600,7 @@ def build_report(question, wellcode, date_from, date_to, limit):
         return result(text("برای چاه **{code}** در بازهٔ انتخاب‌شده گزارش روزانه‌ای پیدا نشد.",
                            "No daily reports were found for well **{code}** in the selected date range.", code=code),
                       status="no_results")
-    days = defaultdict(lambda: defaultdict(list))
-    for row in rows:
-        day_rows = days[row["day"]]
-        if row["kind"]:
-            day_rows[row["kind"]].append(row["record"])
-        if row.get("summary") and not day_rows["Summary"]:
-            day_rows["Summary"].append({"text": row["summary"]})
+    days = group_days(rows)
     if not any(items for records in days.values() for kind, items in records.items() if kind in RECORD_TYPES):
         return result(text("برای چاه **{code}** رکورد ساختاریافتهٔ مهندسی در این بازه پیدا نشد.",
                            "No structured engineering records were found for well **{code}** in this range.", code=code),
@@ -567,13 +615,5 @@ def build_report(question, wellcode, date_from, date_to, limit):
     else:
         answer = detailed_report(code, rows[0]["spud"], days, lang, sections)
 
-    sources = []
-    for day, records in reversed(days.items()):
-        counts = {kind: len(items) for kind, items in records.items()
-                  if items and kind in RECORD_TYPES}
-        if counts:
-            sources.append({
-                "wellcode": code, "date": day, "display_date": local_date(day),
-                "summary": lang.separator.join(f"{text(*RECORD_TYPES[kind])} ({count})" for kind, count in counts.items()),
-            })
+    sources = day_sources(code, days, lang)
     return result(answer, sources=sources[:max(1, limit)], total=len(sources))

@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, time, timezone
 
+import jdatetime
 import pytest
 
 from graph_rag import drilling3_schedule
@@ -8,6 +9,7 @@ from graph_rag.config import Settings, _sync_time
 from graph_rag.drilling3_schedule import Drilling3Sync, due_slot
 from pipeline import import_drilling3
 from pipeline import sync_drilling3
+from pipeline.import_drilling3 import report_date
 
 
 def test_daily_slot_uses_7am_tehran(monkeypatch):
@@ -122,3 +124,11 @@ def test_live_database_is_read_without_blocking_saves(monkeypatch, state, level)
     assert all(autocommit for _, autocommit in source.statements)
     assert source.autocommit is False
     assert import_drilling3.pyodbc.pooling is False
+
+
+@pytest.mark.parametrize("stored, jalali", [
+    (datetime(1405, 4, 30), (1405, 4, 30)), (datetime(1405, 4, 30, 0, 0, 1), (1405, 4, 31)),
+    (datetime(1405, 2, 28, 0, 0, 3), (1405, 2, 31)), (datetime(1405, 6, 30, 0, 0, 1), (1405, 6, 31)),
+    (datetime(1405, 4, 12, 0, 0, 1), (1405, 4, 12))])
+def test_days_that_a_gregorian_month_lacks_keep_their_own_report(stored, jalali):
+    assert report_date(stored) == (jdatetime.date(*jalali).togregorian(), "PERSIAN", "converted_valid")

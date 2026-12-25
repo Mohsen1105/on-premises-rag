@@ -10,10 +10,10 @@ def record(day, kind, key, **fields):
     }
 
 
-def report(monkeypatch, question, rows, limit=1):
+def report(monkeypatch, question, rows, limit=1, start=None):
     monkeypatch.setattr(drilling_report, "effective_wellcode", lambda question, wellcode: wellcode)
     monkeypatch.setattr(drilling_report, "load_report_rows", lambda *_: rows)
-    return drilling_report.build_report(question, "AB-123", None, None, limit)
+    return drilling_report.build_report(question, "AB-123", start, None, limit)
 
 
 def test_engineering_report_uses_same_survey_station_and_preserves_cement_zero(monkeypatch):
@@ -88,8 +88,8 @@ def test_summary_is_one_paragraph_and_uses_recorded_milestones(monkeypatch):
         record(third, "CasingLinerSection", "7", stringType="Liner", stringSize="7"),
         record(third, "CementJob", "8", jobType="Liner", stringSize="7", cementReturn=0, heightOnLinerLap=12),
     ]
-    fa = report(monkeypatch, "خلاصه", rows)["answer"]
-    en = report(monkeypatch, "Summarize the drilling operations", rows)["answer"]
+    fa = report(monkeypatch, "خلاصه", rows, start="2026-04-01")["answer"]
+    en = report(monkeypatch, "Summarize the drilling operations", rows, start="2026-04-01")["answer"]
     assert "\n" not in fa and "\n" not in en
     assert fa.index("حفاری عمودی") < fa.index("حفاری جهت‌دار") < fa.index("آستری سایز 7")
     assert "از عمق 100 تا 1,000 متر" in fa and "وزن گل 75" in fa
@@ -103,7 +103,7 @@ def test_summary_does_not_attribute_other_days_mud_to_vertical_drilling(monkeypa
         record("2026-04-03", "OperationBlock", "1", activity_path="Drilling / Vertical Drilling Time"),
         record("2026-04-04", "MudProperties", "2", reportedWeight=75),
     ]
-    answer = report(monkeypatch, "خلاصه", rows)["answer"]
+    answer = report(monkeypatch, "خلاصه", rows, start="2026-04-01")["answer"]
     assert "وزن گل ثبت‌نشده" in answer
     assert "75" not in answer
 
@@ -141,7 +141,7 @@ def test_summary_includes_recent_liner_when_latest_cement_job_is_casing(monkeypa
         record("2026-04-05", "CementJob", "2", jobType="Casing", stringSize="9 5/8",
                cementReturn=2),
     ]
-    answer = report(monkeypatch, "خلاصه", rows)["answer"]
+    answer = report(monkeypatch, "خلاصه", rows, start="2026-04-01")["answer"]
     assert "جداری سایز 9 5/8" in answer
     assert "آستری سایز 7" in answer and "وجود داشت و نرم بود" in answer
     assert "\n" not in answer
